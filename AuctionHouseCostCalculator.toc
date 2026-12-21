@@ -1,0 +1,12 @@
+## Interface: 16001
+## Title: Auction House Cost Calculator
+## Notes: Adds the cost of mulitple items on the AH or to find the cost of making a recipe
+## Author: Gio57
+## Version: 1.0
+## RequiredDeps:
+## X-Curse-Project-ID: 999999
+## SavedVariables: 
+## SavedVariablesPerCharacter: AHCCDB
+
+RecipesByProfession.lua
+AuctionHouseCostCalculator.lua
