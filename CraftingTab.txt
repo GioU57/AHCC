@@ -1,0 +1,459 @@
+-- Crafting Tab & Profession Code (moved from AuctionHouseCostCalculator.lua)
+-- Note: Expects shared helpers from AuctionHouseCostCalculator.lua when re-integrated:
+--   addonName, ns, EnsureSettings(), FormatCopper(), AHCC, mainFrame, calcPanel,
+--   parsedItems, RefreshItemList(), RebuildBuyQueue(), UpdateBuyQueueStatus(),
+--   SetCsvHidden(), UpdateDbStatus(), FindItemIDByName(), statusText
+
+local recipesByProfessionVararg = select(2, ...)
+
+local recipesByProfession = (ns and ns.recipesByProfession)
+    or recipesByProfessionVararg
+    or _G.AHCC_RecipesByProfession
+    or _G.recipesByProfession
+    or {}
+
+local PROFESSION_ORDER = {
+    "Alchemy",
+    "Blacksmithing",
+    "Cooking",
+    "Enchanting",
+    "Engineering",
+    "First Aid",
+    "Fishing",
+    "Leatherworking",
+    "Tailoring",
+}
+
+-- Settings fields used by Crafting tab (add back to EnsureSettings() when re-enabling):
+--   db.customRecipes = db.customRecipes or {}
+--   if db.settings.includeAuctionCut == nil then db.settings.includeAuctionCut = true end
+--   if db.settings.auctionCutPct == nil then db.settings.auctionCutPct = 5 end
+
+local function FormatSignedCopper(copper)
+    copper = math.floor((tonumber(copper) or 0) + 0.5)
+    local isNeg = copper < 0
+    local absVal = math.abs(copper)
+
+    local gold = math.floor(absVal / 10000)
+    local silver = math.floor((absVal % 10000) / 100)
+    local bronze = absVal % 100
+
+    local sign = isNeg and "-" or "+"
+    local color = isNeg and "|cffff3b30" or "|cff34c759"
+
+    if gold > 0 then
+        return string.format("%s%s%dg %ds %dc|r", color, sign, gold, silver, bronze)
+    elseif silver > 0 then
+        return string.format("%s%s%ds %dc|r", color, sign, silver, bronze)
+    else
+        return string.format("%s%s%dc|r", color, sign, bronze)
+    end
+end
+
+local function GetAllRecipesForProfession(profName)
+    local db = EnsureSettings()
+    local list = {}
+    local seen = {}
+
+    local base = recipesByProfession[profName]
+    if base then
+        for _, recipe in ipairs(base) do
+            table.insert(list, recipe)
+            seen[recipe.name] = true
+        end
+    end
+
+    local custom = db.customRecipes and db.customRecipes[profName]
+    if custom then
+        for _, recipe in ipairs(custom) do
+            if not seen[recipe.name] then
+                table.insert(list, recipe)
+            end
+        end
+    end
+
+    return list
+end
+
+function AHCC:CalculateRecipeCost(recipe)
+    if not recipe or not recipe.mats or #recipe.mats == 0 then
+        return nil, {}
+    end
+
+    local totalCopper = 0
+    local missingPrices = {}
+
+    for _, mat in ipairs(recipe.mats) do
+        local unitPrice = self:GetPrice(mat.name)
+        local qty = mat.qty or 1
+        if unitPrice ~= nil then
+            totalCopper = totalCopper + (unitPrice * qty)
+        else
+            table.insert(missingPrices, mat.name)
+        end
+    end
+
+    return totalCopper, missingPrices
+end
+
+function AHCC:CalculateRecipeMargin(recipe)
+    local db = EnsureSettings()
+    local craftCost, missing = self:CalculateRecipeCost(recipe)
+    if craftCost == nil then
+        return nil, nil, {}
+    end
+
+    local outName = recipe.outputName or recipe.name
+    local outQty = math.max(1, tonumber(recipe.outputQty) or 1)
+    local outputUnitPrice = self:GetPrice(outName)
+
+    local allMissing = {}
+    for _, m in ipairs(missing) do
+        table.insert(allMissing, m)
+    end
+    if outputUnitPrice == nil then
+        table.insert(allMissing, outName .. " (output)")
+        return craftCost, nil, allMissing
+    end
+
+    local grossRevenue = outputUnitPrice * outQty
+    local netRevenue = grossRevenue
+    if db.settings and db.settings.includeAuctionCut then
+        local cutPct = tonumber(db.settings.auctionCutPct) or 5
+        netRevenue = grossRevenue * (1 - (cutPct / 100))
+    end
+
+    return craftCost, netRevenue - craftCost, {}
+end
+
+-- Cost and margin normalized to 1 output unit (or 1 craft batch if outputQty == 1)
+function AHCC:CalculateRecipePerCraft(recipe)
+    local craftCost, margin, missing = self:CalculateRecipeMargin(recipe)
+    if craftCost == nil then
+        return nil, nil, nil, missing
+    end
+    local outQty = math.max(1, tonumber(recipe and recipe.outputQty) or 1)
+    return craftCost / outQty, margin and (margin / outQty) or nil, outQty, missing
+end
+
+-- ============================================================================
+-- Tab Buttons & Crafting Panel Container
+-- ============================================================================
+local tabCalc = CreateFrame("Button", nil, mainFrame, "UIPanelButtonTemplate")
+tabCalc:SetSize(130, 24)
+tabCalc:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -30)
+tabCalc:SetText("Shopping List")
+
+local tabCrafting = CreateFrame("Button", nil, mainFrame, "UIPanelButtonTemplate")
+tabCrafting:SetSize(120, 24)
+tabCrafting:SetPoint("LEFT", tabCalc, "RIGHT", 6, 0)
+tabCrafting:SetText("Crafting")
+
+local craftingPanel = CreateFrame("Frame", nil, mainFrame)
+craftingPanel:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 0, -58)
+craftingPanel:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", 0, 0)
+craftingPanel:Hide()
+
+local activeTab = "calc"
+
+-- ============================================================================
+-- TAB 2: Crafting (Per-1-Craft Cost + Queue Reagents to AH)
+-- ============================================================================
+local selectedProfession = "Alchemy"
+local selectedRecipe = nil
+local craftSearchFilter = ""
+local craftCount = 1
+
+local profButtons = {}
+for i, prof in ipairs(PROFESSION_ORDER) do
+    local btn = CreateFrame("Button", nil, craftingPanel, "UIPanelButtonTemplate")
+    btn:SetSize(74, 22)
+    if i <= 5 then
+        btn:SetPoint("TOPLEFT", craftingPanel, "TOPLEFT", 14 + (i - 1) * 77, -4)
+    else
+        btn:SetPoint("TOPLEFT", craftingPanel, "TOPLEFT", 14 + (i - 6) * 77, -28)
+    end
+    btn:SetText(prof == "First Aid" and "FirstAid" or prof)
+    btn:SetScript("OnClick", function()
+        selectedProfession = prof
+        selectedRecipe = nil
+        AHCC:RefreshCrafting()
+    end)
+    profButtons[prof] = btn
+end
+
+local cutCheck = CreateFrame("CheckButton", nil, craftingPanel, "UICheckButtonTemplate")
+cutCheck:SetPoint("TOPRIGHT", craftingPanel, "TOPRIGHT", -110, -2)
+cutCheck:SetChecked(EnsureSettings().settings.includeAuctionCut)
+cutCheck.text = cutCheck:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+cutCheck.text:SetPoint("LEFT", cutCheck, "RIGHT", 2, 0)
+cutCheck.text:SetText("5% AH Cut")
+cutCheck:SetScript("OnClick", function(self)
+    local db = EnsureSettings()
+    db.settings.includeAuctionCut = self:GetChecked() and true or false
+    AHCC:RefreshCrafting()
+end)
+
+local craftSearchBox = CreateFrame("EditBox", nil, craftingPanel, "InputBoxTemplate")
+craftSearchBox:SetSize(210, 20)
+craftSearchBox:SetPoint("TOPLEFT", craftingPanel, "TOPLEFT", 20, -56)
+craftSearchBox:SetAutoFocus(false)
+craftSearchBox:SetScript("OnTextChanged", function(self)
+    craftSearchFilter = self:GetText() or ""
+    AHCC:RefreshCrafting()
+end)
+
+local recipeListPanel = CreateFrame("Frame", nil, craftingPanel, "InsetFrameTemplate")
+recipeListPanel:SetSize(250, 395)
+recipeListPanel:SetPoint("TOPLEFT", craftingPanel, "TOPLEFT", 14, -82)
+
+local recipeScroll = CreateFrame("ScrollFrame", "AHCCRecipeScrollFrame", recipeListPanel, "UIPanelScrollFrameTemplate")
+recipeScroll:SetPoint("TOPLEFT", recipeListPanel, "TOPLEFT", 4, -4)
+recipeScroll:SetPoint("BOTTOMRIGHT", recipeListPanel, "BOTTOMRIGHT", -24, 4)
+
+local recipeChild = CreateFrame("Frame", nil, recipeScroll)
+recipeChild:SetSize(215, 1)
+recipeScroll:SetScrollChild(recipeChild)
+local recipeRows = {}
+
+local detailPanel = CreateFrame("Frame", nil, craftingPanel, "InsetFrameTemplate")
+detailPanel:SetPoint("TOPLEFT", recipeListPanel, "TOPRIGHT", 8, 0)
+detailPanel:SetPoint("BOTTOMRIGHT", craftingPanel, "BOTTOMRIGHT", -14, 14)
+
+local recipeTitle = detailPanel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+recipeTitle:SetPoint("TOPLEFT", detailPanel, "TOPLEFT", 14, -14)
+recipeTitle:SetText("Select a recipe")
+
+local outputInfo = detailPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+outputInfo:SetPoint("TOPLEFT", recipeTitle, "BOTTOMLEFT", 0, -6)
+outputInfo:SetText("")
+
+local costLine = detailPanel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+costLine:SetPoint("TOPLEFT", outputInfo, "BOTTOMLEFT", 0, -14)
+costLine:SetText("Cost / 1 Craft: --")
+
+local marginLine = detailPanel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+marginLine:SetPoint("TOPLEFT", costLine, "BOTTOMLEFT", 0, -8)
+marginLine:SetText("Est. Profit/Loss / 1 Craft: --")
+
+local matsHeader = detailPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+matsHeader:SetPoint("TOPLEFT", marginLine, "BOTTOMLEFT", 0, -16)
+matsHeader:SetText("Reagents (unit AH price x qty = subtotal):")
+
+local matsText = detailPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+matsText:SetPoint("TOPLEFT", matsHeader, "BOTTOMLEFT", 0, -8)
+matsText:SetJustifyH("LEFT")
+matsText:SetWidth(320)
+matsText:SetText("")
+
+local craftQtyBox = CreateFrame("EditBox", nil, detailPanel, "InputBoxTemplate")
+craftQtyBox:SetSize(40, 22)
+craftQtyBox:SetPoint("BOTTOMLEFT", detailPanel, "BOTTOMLEFT", 20, 48)
+craftQtyBox:SetAutoFocus(false)
+craftQtyBox:SetNumeric(true)
+craftQtyBox:SetText("1")
+craftQtyBox:SetScript("OnTextChanged", function(self, userInput)
+    if userInput then
+        craftCount = math.max(1, math.floor(tonumber(self:GetText()) or 1))
+    end
+end)
+
+local queueReagentsBtn = CreateFrame("Button", nil, detailPanel, "UIPanelButtonTemplate")
+queueReagentsBtn:SetSize(150, 24)
+queueReagentsBtn:SetPoint("LEFT", craftQtyBox, "RIGHT", 8, 0)
+queueReagentsBtn:SetText("Queue Reagents to AH")
+
+local scanProfBtn = CreateFrame("Button", nil, detailPanel, "UIPanelButtonTemplate")
+scanProfBtn:SetSize(150, 24)
+scanProfBtn:SetPoint("BOTTOMLEFT", detailPanel, "BOTTOMLEFT", 14, 16)
+scanProfBtn:SetText("Scan Open Profession")
+scanProfBtn:SetScript("OnClick", function()
+    if SlashCmdList["AHCCPROF"] then SlashCmdList["AHCCPROF"]() end
+    AHCC:RefreshCrafting()
+end)
+
+local craftStatus = detailPanel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+craftStatus:SetPoint("LEFT", scanProfBtn, "RIGHT", 10, 0)
+craftStatus:SetText("")
+
+local function SetActiveTab(tab)
+    activeTab = tab
+    if tab == "crafting" then
+        tabCalc:UnlockHighlight()
+        tabCrafting:LockHighlight()
+        calcPanel:Hide()
+        craftingPanel:Show()
+        AHCC:RefreshCrafting()
+    else
+        tabCalc:LockHighlight()
+        tabCrafting:UnlockHighlight()
+        craftingPanel:Hide()
+        calcPanel:Show()
+        UpdateDbStatus()
+    end
+end
+
+queueReagentsBtn:SetScript("OnClick", function()
+    if not selectedRecipe or not selectedRecipe.mats then return end
+    local crafts = math.max(1, math.floor(tonumber(craftQtyBox:GetText()) or craftCount or 1))
+    wipe(parsedItems)
+    for _, mat in ipairs(selectedRecipe.mats) do
+        local qty = (mat.qty or 1) * crafts
+        local price = AHCC:GetPrice(mat.name) or 0
+        table.insert(parsedItems, {
+            name = mat.name,
+            itemID = FindItemIDByName(mat.name),
+            price = price,
+            qty = qty,
+        })
+    end
+    RefreshItemList()
+    RebuildBuyQueue()
+    UpdateBuyQueueStatus()
+    SetCsvHidden(true)
+    SetActiveTab("calc")
+    statusText:SetText(string.format("Queued reagents for %dx %s.", crafts, selectedRecipe.name))
+end)
+
+function AHCC:RefreshCrafting()
+    local db = EnsureSettings()
+    for prof, btn in pairs(profButtons) do
+        if prof == selectedProfession then btn:LockHighlight() else btn:UnlockHighlight() end
+    end
+
+    local recipes = GetAllRecipesForProfession(selectedProfession)
+    local q = string.lower(craftSearchFilter or "")
+    local filtered = {}
+    for _, r in ipairs(recipes) do
+        if q == "" or string.find(string.lower(r.name), q, 1, true) then
+            table.insert(filtered, r)
+        end
+    end
+
+    for _, row in ipairs(recipeRows) do row:Hide() end
+
+    local y = 0
+    for i, recipe in ipairs(filtered) do
+        local row = recipeRows[i]
+        if not row then
+            row = CreateFrame("Button", nil, recipeChild)
+            row:SetSize(215, 22)
+            row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            row.label:SetPoint("LEFT", row, "LEFT", 6, 0)
+            row.label:SetPoint("RIGHT", row, "RIGHT", -60, 0)
+            row.label:SetJustifyH("LEFT")
+            row.margin = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+            row.margin:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+            row.margin:SetJustifyH("RIGHT")
+            recipeRows[i] = row
+        end
+
+        row:SetPoint("TOPLEFT", recipeChild, "TOPLEFT", 0, -y)
+        row.label:SetText(recipe.name)
+        local _, margin = self:CalculateRecipeMargin(recipe)
+        row.margin:SetText(margin ~= nil and FormatSignedCopper(margin) or "|cff8e8e93--|r")
+        row:SetScript("OnClick", function()
+            selectedRecipe = recipe
+            AHCC:RefreshCrafting()
+        end)
+        row:Show()
+        y = y + 24
+    end
+    recipeChild:SetHeight(math.max(y, 1))
+
+    if not selectedRecipe and #filtered > 0 then selectedRecipe = filtered[1] end
+
+    if selectedRecipe then
+        local r = selectedRecipe
+        local outName = r.outputName or r.name
+        local outQty = math.max(1, tonumber(r.outputQty) or 1)
+        local outPrice = self:GetPrice(outName)
+
+        recipeTitle:SetText(r.name)
+        outputInfo:SetText(outPrice
+            and string.format("Makes x%d  |  AH Output Price: %s each", outQty, FormatCopper(outPrice))
+            or string.format("Makes x%d  |  AH Output Price: |cffff9f0aMissing|r", outQty))
+
+        local costPerUnit, marginPerUnit, perOutQty, missing = self:CalculateRecipePerCraft(r)
+        local craftCost = self:CalculateRecipeCost(r)
+        if craftCost == nil then
+            costLine:SetText("Cost / 1 Craft: No reagent data")
+            marginLine:SetText("Est. Profit/Loss / 1 Craft: --")
+        elseif #missing > 0 then
+            costLine:SetText(string.format("Cost / 1 Unit (partial): %s", FormatCopper(costPerUnit)))
+            marginLine:SetText(string.format("Est. Profit/Loss: |cffff9f0aMissing: %s|r", table.concat(missing, ", ")))
+        else
+            costLine:SetText(string.format("Cost / 1 Unit: %s  (1 craft x%d: %s)",
+                FormatCopper(costPerUnit), perOutQty, FormatCopper(craftCost)))
+            marginLine:SetText("Est. Profit/Loss / 1 Unit: " .. FormatSignedCopper(marginPerUnit))
+        end
+
+        local lines = {}
+        for _, mat in ipairs(r.mats or {}) do
+            local qty = mat.qty or 1
+            local uPrice = self:GetPrice(mat.name)
+            if uPrice then
+                table.insert(lines, string.format("%dx %s — %s each (%s)", qty, mat.name, FormatCopper(uPrice), FormatCopper(uPrice * qty)))
+            else
+                table.insert(lines, string.format("%dx %s — |cffff9f0amissing AH price|r", qty, mat.name))
+            end
+        end
+        matsText:SetText(#lines > 0 and table.concat(lines, "\n") or "No reagents listed.")
+
+        local customCount = (db.customRecipes and db.customRecipes[selectedProfession] and #db.customRecipes[selectedProfession]) or 0
+        craftStatus:SetText(string.format("Saved %s scans: %d", selectedProfession, customCount))
+    else
+        recipeTitle:SetText("No matching recipes")
+        outputInfo:SetText("")
+        costLine:SetText("Cost / 1 Craft: --")
+        marginLine:SetText("Est. Profit/Loss / 1 Craft: --")
+        matsText:SetText("")
+        craftStatus:SetText("")
+    end
+end
+
+tabCalc:SetScript("OnClick", function() SetActiveTab("calc") end)
+tabCrafting:SetScript("OnClick", function() SetActiveTab("crafting") end)
+SetActiveTab("calc")
+
+-- ============================================================================
+-- Hooks into AH Scan & /ahcc Slash Command
+-- ============================================================================
+-- In ProcessReplicateScan():
+--   if activeTab == "crafting" then AHCC:RefreshCrafting() end
+-- In SlashCmdList["AHCC"]:
+--   if activeTab == "crafting" then AHCC:RefreshCrafting() end
+
+-- ============================================================================
+-- Profession Scanner Slash Command (/ahccprof)
+-- ============================================================================
+SLASH_AHCCPROF1 = "/ahccprof"
+SlashCmdList["AHCCPROF"] = function()
+    local profName = GetTradeSkillLine and GetTradeSkillLine()
+    if not profName or profName == "UNKNOWN" then
+        print("|cffffd100AHCC:|r Open a profession window first, then run /ahccprof.")
+        return
+    end
+    local db = EnsureSettings()
+    db.customRecipes[profName] = {}
+    local count = 0
+    for i = 1, GetNumTradeSkills() do
+        local name, skillType = GetTradeSkillInfo(i)
+        if name and skillType ~= "header" then
+            local mats = {}
+            for j = 1, GetTradeSkillNumReagents(i) do
+                local matName, _, matCount = GetTradeSkillReagentInfo(i, j)
+                if matName and matCount then
+                    table.insert(mats, { name = matName, qty = matCount })
+                end
+            end
+            table.insert(db.customRecipes[profName], {
+                name = name,
+                outputQty = GetTradeSkillNumMade(i) or 1,
+                mats = mats,
+            })
+            count = count + 1
+        end
+    end
+    print(string.format("|cffffd100AHCC:|r Saved %d %s recipes to AHCCDB.customRecipes.", count, profName))
+end

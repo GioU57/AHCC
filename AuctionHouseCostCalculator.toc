@@ -8,5 +8,4 @@
 ## SavedVariables: 
 ## SavedVariablesPerCharacter: AHCCDB
 
-RecipesByProfession.lua
 AuctionHouseCostCalculator.lua
