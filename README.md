@@ -11,7 +11,7 @@ A World of Warcraft addon that adds a shopping list window to the Auction House.
 ## Where it's going
 
 - **Shopping list:** add the items you need, see what they cost in total, and hopefully buy everything on the list with one button
-- **Profession profits:** compare what a craft's materials cost with what it sells for, to see whether it's worth making
+- **Profession profits:** compare what a craft's materials cost with what it sells for, to see whether it's worth making, then buy the materials that are available on the Auction House
 
 ## How I'm building it
 
