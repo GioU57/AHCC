@@ -3,6 +3,7 @@
 ## Notes: Shopping list cost calculator, crafting profit tab, and Auction House scanner.
 ## Author: GioU57
 ## Version: 1.0
+## LoadSavedVariablesFirst: 1
 ## SavedVariables: AHCCDB
 
 AuctionHouseCostCalculator.lua
