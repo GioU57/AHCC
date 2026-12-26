@@ -17,7 +17,7 @@ A World of Warcraft addon that adds a shopping list window to the Auction House.
 
 I'm writing the addon's code myself, with [Claude Code](https://claude.com/claude-code) as a guide. It reads my code, explains how the WoW API works, lays out the next step, and checks what I wrote. I do the coding in `AuctionHouseCostCalculator.lua`.
 
-The guiding comes from a skill in this repo, [`guideme`](.claude/skills/guideme/SKILL.md), which tells Claude to explain a change instead of writing it for me.
+The guiding comes from a skill in this repo, [`guideme`](.claude/skills/guideme/SKILL.md), which tells Claude to explain a change instead of writing it for me. I found the skill in [SemyonSinchenko/sem-skills](https://github.com/SemyonSinchenko/sem-skills). The copy here was slightly modified on 2026-12-24 (small fixes to wording and formatting), and it stays under the original [GPL-3.0 license](.claude/skills/guideme/LICENSE).
 
 `CraftingTab.txt` and `RecipesByProfession.lua` are left over from an earlier version, and the addon doesn't load them.
 
