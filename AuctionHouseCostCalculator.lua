@@ -7,7 +7,7 @@ end
 if not AHCCDB.names then
     AHCCDB.names = {}
 end
-
+local refreshList
 local function findItem (itemID)
     for index, item in ipairs (AHCCDB.list) do
         if item.itemID == itemID then
@@ -23,18 +23,21 @@ local function addItem (itemID, qty)
     else
         table.insert(AHCCDB.list, {itemID = itemID, qty = qty})
     end
+    refreshList()
 end
 local function removeItem (itemID) 
     local index = findItem(itemID)
     if index then
         table.remove(AHCCDB.list, index)
     end
+    refreshList()
 end
 local function setQty (itemID, qty)
     local index = findItem(itemID)
     if index then
         AHCCDB.list[index].qty = math.max(1,qty)
     end
+    refreshList()
 end
 
 
@@ -54,7 +57,7 @@ scanButton:SetText("Scan AH")
 local importCSV = CreateFrame("Button", nil,  listPanel, "UIPanelButtonTemplate" )
 importCSV:SetSize(70, 22)
 importCSV:SetPoint("LEFT", scanButton, "RIGHT", 4, 0)
-importCSV:SetText("v")
+importCSV:SetText("^")
 
 local addItemButton = CreateFrame("Button", nil, listPanel, "UIPanelButtonTemplate")
 addItemButton:SetSize(70, 22)
@@ -91,11 +94,46 @@ textEntryBox:SetScript("OnReceiveDrag", function(self)
     end
 end)
 
+local listBox = CreateFrame("Frame", nil, listPanel, "InsetFrameTemplate")
+listBox:SetPoint("TOPLEFT", listPanel, "TOPLEFT", 4, -180)
+listBox:SetPoint("BOTTOMRIGHT", listPanel, "BOTTOMRIGHT", -4, 4)
+
+local importScrollFrame = CreateFrame("ScrollFrame", nil, listBox, "UIPanelScrollFrameTemplate")
+importScrollFrame:SetPoint("TOPLEFT", listBox, "TOPLEFT", 3, -6)
+importScrollFrame:SetPoint("BOTTOMRIGHT", listBox, "BOTTOMRIGHT", -31, 6)
+
+local listContent = CreateFrame("Frame", nil, importScrollFrame)
+listContent:SetSize(400, 1)
+importScrollFrame:SetScrollChild(listContent)
+local rows = {}
+local function createRow(index) 
+    local row = CreateFrame("Frame", nil, listContent)
+    row:SetSize(400, 24)
+    row:SetPoint("TOPLEFT", listContent, "TOPLEFT", 0, -(index - 1) * 24)
+    row.name = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    row.name:SetPoint("LEFT", row,"LEFT", 5, 0)
+    rows[index] = row
+    return row
+end
+function refreshList () 
+    for index, item in ipairs(AHCCDB.list) do
+        local row = rows[index] or createRow(index)
+        row.name:SetText(C_Item.GetItemNameByID(item.itemID) or item.itemID)
+        row:Show()
+    end
+    local first = #AHCCDB.list + 1
+    local last = #rows
+    for index = first, last do 
+        rows[index]:Hide()
+    end
+    listContent:SetHeight(math.max(1, #AHCCDB.list * 24))
+end
+refreshList()
+
 local importPanel = CreateFrame("Frame", nil, listPanel, "InsetFrameTemplate")
 importPanel:SetPoint("TOPLEFT", listPanel, "TOPLEFT", 4, -30)
 importPanel:SetPoint("TOPRIGHT", listPanel, "TOPRIGHT", -4, -30)
 importPanel:SetHeight(120)
-importPanel:Hide()
 
 local importButton = CreateFrame("Button", nil, importPanel, "UIPanelButtonTemplate")
 importButton:SetSize(70, 22)
@@ -103,9 +141,8 @@ importButton:SetPoint("TOPRIGHT", importPanel, "BOTTOMRIGHT", 0, -4)
 importButton:SetText("Import")
 
 local scrollWheel1 = CreateFrame("ScrollFrame", nil, importPanel, "UIPanelScrollFrameTemplate")
-scrollWheel1:SetPoint("BOTTOMRIGHT", importPanel, "BOTTOMRIGHT", -28, 6)
-scrollWheel1:SetPoint("TOPLEFT", importPanel, "TOPLEFT", 6, -6)
-
+scrollWheel1:SetPoint("BOTTOMRIGHT", importPanel, "BOTTOMRIGHT", -31, 6)
+scrollWheel1:SetPoint("TOPLEFT", importPanel, "TOPLEFT", 3, -6)
 
 local pasteBox = CreateFrame("EditBox", nil, scrollWheel1)
 pasteBox:SetFontObject("ChatFontNormal")
@@ -116,13 +153,18 @@ pasteBox:SetScript("OnEscapePressed", function(self)
 end)
 pasteBox:SetMultiLine(true)
 scrollWheel1:SetScrollChild(pasteBox)
-
+scrollWheel1:EnableMouse(true)
+scrollWheel1:SetScript("OnMouseDown", function(self)
+    pasteBox:SetFocus()
+end)
 importCSV:SetScript("OnClick", function(self)
     if importPanel:IsShown() then
         importPanel:Hide()
+        listBox:SetPoint("TOPLEFT", listPanel, "TOPLEFT", 4, -30)
         importCSV:SetText("v")
     else
         importPanel:Show()
+        listBox:SetPoint("TOPLEFT", listPanel, "TOPLEFT", 4, -180)
         importCSV:SetText("^")
     end
 end)
@@ -130,7 +172,16 @@ end)
 importButton:SetScript("OnClick", function(self)
     local text = pasteBox:GetText()
     for line in text:gmatch("[^\r\n]+") do
-        print("Line: ", line)
+        local price, name = line:match('^(%d+),"(.-)"')
+        if name then
+            print("Price:", C_CurrencyInfo.GetCoinTextureString(tonumber(price)), "Name:", name)
+            local itemID = C_Item.GetItemInfoInstant(name)
+            if itemID then
+                addItem(itemID)
+            else
+                print("AHCC: Item was not found:", name)
+            end
+        end
     end
 end)
 
