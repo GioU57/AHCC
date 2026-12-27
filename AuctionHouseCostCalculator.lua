@@ -7,7 +7,11 @@ end
 if not AHCCDB.names then
     AHCCDB.names = {}
 end
+if not AHCCDB.savedLists then
+    AHCCDB.savedLists = {}
+end
 local refreshList
+local refreshSavedLists
 local function findItem (itemID)
     for index, item in ipairs (AHCCDB.list) do
         if item.itemID == itemID then
@@ -38,6 +42,30 @@ local function setQty (itemID, qty)
         AHCCDB.list[index].qty = math.max(1,qty)
     end
     refreshList()
+end
+local function copyList (list)
+    local copy = {}
+    for index, item in ipairs(list) do
+        table.insert(copy, {itemID = item.itemID, qty = item.qty})
+    end
+    return copy
+end
+local function saveList (name)
+    AHCCDB.savedLists[name] = copyList(AHCCDB.list)
+    refreshSavedLists()
+end
+local loadMode = "add"
+local function loadList (name)
+    local saved = AHCCDB.savedLists[name]
+    if saved then
+        -- TODO: only replace when loadMode is "replace", otherwise add each saved item
+        AHCCDB.list = copyList(saved)
+        refreshList()
+    end
+end
+local function deleteList (name)
+    AHCCDB.savedLists[name] = nil
+    refreshSavedLists()
 end
 
 
@@ -96,7 +124,7 @@ end)
 
 local listBox = CreateFrame("Frame", nil, listPanel, "InsetFrameTemplate")
 listBox:SetPoint("TOPLEFT", listPanel, "TOPLEFT", 4, -180)
-listBox:SetPoint("BOTTOMRIGHT", listPanel, "BOTTOMRIGHT", -4, 4)
+listBox:SetPoint("BOTTOMRIGHT", listPanel, "BOTTOMRIGHT", -4, 30)
 
 local importScrollFrame = CreateFrame("ScrollFrame", nil, listBox, "UIPanelScrollFrameTemplate")
 importScrollFrame:SetPoint("TOPLEFT", listBox, "TOPLEFT", 3, -6)
@@ -112,6 +140,72 @@ local function createRow(index)
     row:SetPoint("TOPLEFT", listContent, "TOPLEFT", 0, -(index - 1) * 24)
     row.name = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     row.name:SetPoint("LEFT", row,"LEFT", 5, 0)
+    row.qty = CreateFrame("EditBox", nil, row, "InputBoxTemplate")
+    row.qty:SetSize(36, 20)
+    row.qty:SetPoint("RIGHT", row, "RIGHT", -130, 0)
+    row.qty:SetAutoFocus(false)
+    row.qty:SetNumeric(true)
+    row.qty:SetScript("OnEscapePressed", function(self)
+        refreshList()
+        self:ClearFocus()
+    end)
+    local function saveAndNext(self)
+        if row.qty:GetNumber() > 0 then
+            setQty(row.itemID, row.qty:GetNumber())
+        else
+            refreshList()
+        end
+        local nextRow = rows[index + 1]
+        if nextRow and nextRow:IsShown() then
+            nextRow.qty:SetFocus()
+        else
+            self:ClearFocus()
+        end
+    end
+    row.qty:SetScript("OnEnterPressed", saveAndNext)
+    row.qty:SetScript("OnTabPressed", saveAndNext)
+
+    row.down = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+    row.down:SetSize(20, 20)
+    row.down:SetPoint("RIGHT", row.qty, "LEFT", -8, 0)
+    row.down:SetText("v")
+    row.down:SetScript("OnClick", function(self)
+        setQty(row.itemID, row.qty:GetNumber() - 1)
+    end)
+
+    row.up = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+    row.up:SetSize(20, 20)
+    row.up:SetPoint("LEFT", row.qty, "RIGHT", 4, 0)
+    row.up:SetText("^")
+    row.up:SetScript("OnClick", function(self)
+        setQty(row.itemID, row.qty:GetNumber() + 1)
+    end)
+
+    row.remove = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+    row.remove:SetSize(20, 20)
+    row.remove:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+    row.remove:SetText("X")
+    row.remove:SetScript("OnClick", function(self)
+        removeItem(row.itemID)
+    end)
+
+    row:EnableMouse(true)
+    local function updateRemove()
+        if row:IsMouseOver() then
+            row.remove:Show()
+        else
+            row.remove:Hide()
+        end
+    end
+
+    row:SetScript("OnEnter", updateRemove)
+    row:SetScript("OnLeave", updateRemove)
+    updateRemove()
+    row.qty:HookScript("OnLeave", updateRemove)
+    row.down:HookScript("OnLeave", updateRemove)
+    row.up:HookScript("OnLeave", updateRemove)
+    row.remove:HookScript("OnLeave", updateRemove)
+    
     rows[index] = row
     return row
 end
@@ -119,6 +213,8 @@ function refreshList ()
     for index, item in ipairs(AHCCDB.list) do
         local row = rows[index] or createRow(index)
         row.name:SetText(C_Item.GetItemNameByID(item.itemID) or item.itemID)
+        row.qty:SetText(item.qty)
+        row.itemID = item.itemID
         row:Show()
     end
     local first = #AHCCDB.list + 1
@@ -127,6 +223,7 @@ function refreshList ()
         rows[index]:Hide()
     end
     listContent:SetHeight(math.max(1, #AHCCDB.list * 24))
+    
 end
 refreshList()
 
@@ -192,6 +289,36 @@ local professionLabel = professionPanel:CreateFontString(nil, "OVERLAY", "GameFo
 professionLabel:SetPoint("TOP", professionPanel, "TOP", 0, -1)
 professionLabel:SetText("Professions")
 
+local savedPanel = CreateFrame("Frame", nil, mainFrame)
+savedPanel:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 10, -30)
+savedPanel:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -10, 10)
+local savedLabel = savedPanel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+savedLabel:SetPoint("LEFT", savedPanel, "TOPLEFT", 5, -12)
+savedLabel:SetText("Saved Lists")
+
+local saveButton = CreateFrame("Button", nil, savedPanel, "UIPanelButtonTemplate")
+saveButton:SetSize(70, 22)
+saveButton:SetPoint("RIGHT", savedPanel, "TOPRIGHT", -4, -12)
+saveButton:SetText("Save")
+
+local listNameBox = CreateFrame("EditBox", nil, savedPanel, "InputBoxTemplate")
+listNameBox:SetPoint("LEFT", savedLabel, "RIGHT", 12, 0)
+listNameBox:SetPoint("RIGHT", saveButton, "LEFT", -8, 0)
+listNameBox:SetHeight(20)
+listNameBox:SetAutoFocus(false)
+
+saveButton:SetScript("OnClick", function(self)
+    local name = listNameBox:GetText()
+    if name ~= "" then 
+        saveList(name)
+        listNameBox:SetText("")
+        listNameBox:ClearFocus()
+        print("AHCC: Saved list:", name)
+    else
+        print("AHCC: Type a name for the list first")
+    end
+end)
+
 mainFrame.title = mainFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 mainFrame.title:SetPoint("TOPLEFT", mainFrame.TitleBg, "TOPLEFT", 5, -3)
 mainFrame.title:SetText("Auction House Shopping List")
@@ -205,10 +332,17 @@ local function ShowTab (tabNumber)
     if tabNumber == 1 then
         listPanel:Show()
         professionPanel:Hide()
+        savedPanel:Hide()
         tabButton:SetText("Professions")
     elseif tabNumber == 2 then
         listPanel:Hide()
         professionPanel:Show()
+        savedPanel:Hide()
+        tabButton:SetText("Shopping List")
+    elseif tabNumber == 3 then
+        listPanel:Hide()
+        professionPanel:Hide()
+        savedPanel:Show()
         tabButton:SetText("Shopping List")
     end
 end
@@ -219,6 +353,93 @@ tabButton:SetScript("OnClick", function(self)
         ShowTab(1)
     end
 end)
+
+local savedListsButton = CreateFrame("Button", nil, listPanel, "UIPanelButtonTemplate")
+savedListsButton:SetSize(90, 22)
+savedListsButton:SetPoint("BOTTOMLEFT", listPanel, "BOTTOMLEFT", 4, 4)
+savedListsButton:SetText("Saved Lists")
+savedListsButton:SetScript("OnClick", function(self)
+    ShowTab(3)
+end)
+
+local savedBox = CreateFrame("Frame", nil, savedPanel, "InsetFrameTemplate")
+savedBox:SetPoint("TOPLEFT", savedPanel, "TOPLEFT", 4, -30)
+savedBox:SetPoint("BOTTOMRIGHT", savedPanel, "BOTTOMRIGHT", -4, 30)
+
+local loadModeButton = CreateFrame("Button", nil, savedPanel, "UIPanelButtonTemplate")
+loadModeButton:SetSize(130, 22)
+loadModeButton:SetPoint("BOTTOMLEFT", savedPanel, "BOTTOMLEFT", 4, 4)
+loadModeButton:SetText("Loading: Add")
+loadModeButton:SetScript("OnClick", function(self)
+    if loadMode == "add" then
+        loadMode = "replace"
+        self:SetText("Loading: Replace")
+    else
+        loadMode = "add"
+        self:SetText("Loading: Add")
+    end
+end)
+
+local savedScrollFrame = CreateFrame("ScrollFrame", nil, savedBox, "UIPanelScrollFrameTemplate")
+savedScrollFrame:SetPoint("TOPLEFT", savedBox, "TOPLEFT", 3, -6)
+savedScrollFrame:SetPoint("BOTTOMRIGHT", savedBox, "BOTTOMRIGHT", -31, 6)
+
+local savedContent = CreateFrame("Frame", nil, savedScrollFrame)
+savedContent:SetSize(400, 1)
+savedScrollFrame:SetScrollChild(savedContent)
+
+local savedRows = {}
+local function createSavedRow (index)
+    local row = CreateFrame("Frame", nil, savedContent)
+    row:SetSize(400, 24)
+    row:SetPoint("TOPLEFT", savedContent, "TOPLEFT", 0, -(index - 1) * 24)
+    row.name = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    row.name:SetPoint("LEFT", row, "LEFT", 5, 0)
+
+    row.delete = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+    row.delete:SetSize(60, 20)
+    row.delete:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+    row.delete:SetText("Delete")
+    row.delete:SetScript("OnClick", function(self)
+        deleteList(row.listName)
+    end)
+
+    row.load = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+    row.load:SetSize(60, 20)
+    row.load:SetPoint("RIGHT", row.delete, "LEFT", -4, 0)
+    row.load:SetText("Load")
+    row.load:SetScript("OnClick", function(self)
+        loadList(row.listName)
+        ShowTab(1)
+    end)
+
+    savedRows[index] = row
+    return row
+end
+
+local function getSavedNames ()
+    local names = {}
+    for name, list in pairs(AHCCDB.savedLists) do
+        table.insert(names, name)
+    end
+    table.sort(names)
+    return names
+end
+
+function refreshSavedLists ()
+    local names = getSavedNames()
+    for index, name in ipairs(names) do
+        local row = savedRows[index] or createSavedRow(index)
+        row.name:SetText(name)
+        row.listName = name
+        row:Show()
+    end
+    for index = #names + 1, #savedRows do
+        savedRows[index]:Hide()
+    end
+    savedContent:SetHeight(math.max(1, #names * 24))
+end
+refreshSavedLists()
 
 local function AttachToAH ()
     mainFrame:SetParent(AuctionHouseFrame)
