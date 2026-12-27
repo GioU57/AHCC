@@ -58,9 +58,14 @@ local loadMode = "add"
 local function loadList (name)
     local saved = AHCCDB.savedLists[name]
     if saved then
-        -- TODO: only replace when loadMode is "replace", otherwise add each saved item
-        AHCCDB.list = copyList(saved)
-        refreshList()
+        if loadMode == "replace" then
+            AHCCDB.list = copyList(saved)
+            refreshList()
+        else
+            for index, item in ipairs(saved) do
+                addItem(item.itemID, item.qty)
+            end
+        end
     end
 end
 local function deleteList (name)
@@ -388,6 +393,30 @@ local savedContent = CreateFrame("Frame", nil, savedScrollFrame)
 savedContent:SetSize(400, 1)
 savedScrollFrame:SetScrollChild(savedContent)
 
+StaticPopupDialogs["AHCC_DELETE_LIST"] = {
+    text  = "Would you like to delete the current list: %s",
+    button1 = "Yes",
+    button2 = "No",
+    timeout = 0,
+    hideOnEscape = true, 
+    OnAccept = function(self, data)
+        deleteList(data)
+    end
+}
+
+StaticPopupDialogs["AHCC_REPLACE_LIST"] = {
+    text = "Replace your current shopping list with \"%s\"?",
+    button1 = "Yes",
+    button2 = "No",
+    timeout = 0,
+    hideOnEscape = true,
+    OnAccept = function(self, data)
+        loadList(data)
+        ShowTab(1)
+    end
+}
+
+
 local savedRows = {}
 local function createSavedRow (index)
     local row = CreateFrame("Frame", nil, savedContent)
@@ -401,7 +430,7 @@ local function createSavedRow (index)
     row.delete:SetPoint("RIGHT", row, "RIGHT", -4, 0)
     row.delete:SetText("Delete")
     row.delete:SetScript("OnClick", function(self)
-        deleteList(row.listName)
+        StaticPopup_Show("AHCC_DELETE_LIST", row.listName, nil, row.listName)
     end)
 
     row.load = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
@@ -409,8 +438,12 @@ local function createSavedRow (index)
     row.load:SetPoint("RIGHT", row.delete, "LEFT", -4, 0)
     row.load:SetText("Load")
     row.load:SetScript("OnClick", function(self)
-        loadList(row.listName)
-        ShowTab(1)
+        if loadMode == "replace" then
+            StaticPopup_Show("AHCC_REPLACE_LIST", row.listName, nil, row.listName)
+        else
+            loadList(row.listName)
+            ShowTab(1)
+        end
     end)
 
     savedRows[index] = row
