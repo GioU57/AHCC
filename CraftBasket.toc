@@ -1,9 +1,9 @@
 ## Interface: 16001
-## Title: Auction House Cost Calculator
+## Title: CraftBasket
 ## Notes: Shopping list cost calculator, crafting profit tab, and Auction House scanner.
 ## Author: GioU57
 ## Version: 1.0
 ## LoadSavedVariablesFirst: 1
-## SavedVariables: AHCCDB
+## SavedVariables: CraftBasketDB
 
-AuctionHouseCostCalculator.lua
+CraftBasket.lua

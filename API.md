@@ -51,8 +51,8 @@ Anything you do *to* a frame, button, text box or string uses a colon.
 |---|---|---|
 | `findItem(itemID)` | Looks for an item in the current list | Its position, or `nil` |
 | `nameMatches(name, typed)` | Checks that every typed word is somewhere in the name, in any order | `true` or `false` |
-| `rememberName(itemID)` | Stores an item's name in `AHCCDB.names` under its ID, if the game has loaded the name | nothing |
-| `rememberPrice(itemID, count, buyout)` | Works out the price for one, and stores it in `AHCCDB.prices` if it's the first or the lowest so far | nothing |
+| `rememberName(itemID)` | Stores an item's name in `CraftBasketDB.names` under its ID, if the game has loaded the name | nothing |
+| `rememberPrice(itemID, count, buyout)` | Works out the price for one, and stores it in `CraftBasketDB.prices` if it's the first or the lowest so far | nothing |
 | `readGroup(first, total)` | Reads up to 1,000 listings from a scan, starting at `first`. Then it reads the next group a moment later, or finishes | nothing |
 | `finishScan()` | Counts the items that got a price, prints it and refreshes the list | nothing |
 | `itemCost(item)` | Works out what one row costs: the price for one, times how many you need | The cost in copper, or `nil` if there's no price |
@@ -363,7 +363,7 @@ ages[who] = nil      -- removes it
 
 `table.remove` doesn't work on named keys. Set them to `nil` instead.
 
-**In the project:** `rows[index]`, and `AHCCDB.savedLists`.
+**In the project:** `rows[index]`, and `CraftBasketDB.savedLists`.
 
 ### `=` doesn't copy a table
 
@@ -521,7 +521,7 @@ The spots are `TOPLEFT`, `TOP`, `TOPRIGHT`, `LEFT`, `CENTER`, `RIGHT`, `BOTTOMLE
 | `frame:Show()` | Shows it | Panels, rows, the X |
 | `frame:Hide()` | Hides it, and everything inside it | Panels, leftover rows, the X |
 | `frame:SetShown(true/false)` | Shows it for `true`, hides it for `false`. A check can go straight in: `box:SetShown(count > 0)` | The dropdown |
-| `frame:IsShown() → true/false` | Is it set to show? | The CSV button, `saveAndNext`, `/ahcc` |
+| `frame:IsShown() → true/false` | Is it set to show? | The CSV button, `saveAndNext`, `/cbasket` |
 | `frame:IsMouseOver() → true/false` | Is the mouse on it? | `updateRemove` |
 
 ```lua
@@ -727,10 +727,10 @@ StaticPopup_Show("MYADDON_FEED", "a bone", "Rex")   -- Feed a bone to Rex?
 
 | Popup | Asks when |
 |---|---|
-| `AHCC_DELETE_LIST` | Always, before deleting a saved list |
-| `AHCC_REPLACE_LIST` | You load a list in Replace mode |
-| `AHCC_OVERWRITE_LIST` | You save under a name that's already used |
-| `AHCC_BUY_ITEM` | The final price came in and you have enough gold |
+| `CRAFTBASKET_DELETE_LIST` | Always, before deleting a saved list |
+| `CRAFTBASKET_REPLACE_LIST` | You load a list in Replace mode |
+| `CRAFTBASKET_OVERWRITE_LIST` | You save under a name that's already used |
+| `CRAFTBASKET_BUY_ITEM` | The final price came in and you have enough gold |
 
 ---
 
@@ -825,7 +825,7 @@ end)
 
 ### `AuctionHouseFrame.CommoditiesBuyFrame`
 
-The Auction House's buy page for materials. It's a frame stored inside another frame, so you reach it with a dot, like `AHCCDB.list`. Gear uses a different page.
+The Auction House's buy page for materials. It's a frame stored inside another frame, so you reach it with a dot, like `CraftBasketDB.list`. Gear uses a different page.
 
 | Function | What it does |
 |---|---|
@@ -920,7 +920,7 @@ C_Timer.After(30, function()
 end)
 ```
 
-**In the project:** `AHCCDB.scanTime` stores when your last scan came in. The seconds you still have to wait are that time, plus 15 minutes, minus the time now. Below 0 means the wait is over. `showAge` does the time now minus that time, which is how old your prices are.
+**In the project:** `CraftBasketDB.scanTime` stores when your last scan came in. The seconds you still have to wait are that time, plus 15 minutes, minus the time now. Below 0 means the wait is over. `showAge` does the time now minus that time, which is how old your prices are.
 
 ### `EventUtil.ContinueOnAddOnLoaded("AddonName", yourFunction)`
 Runs your function once that addon has loaded, or right away if it already has.
@@ -934,14 +934,14 @@ A list of window **names** that close when you press Escape. The window needs a 
 table.insert(UISpecialFrames, "MyWindowName")
 ```
 
-**In the project:** `"AHCCMainFrame"`.
+**In the project:** `"CraftBasketFrame"`.
 
 ---
 
 ## 16. Saved data and slash commands
 
 ### Saved data
-`## SavedVariables: AHCCDB` in the `.toc` file tells the game to keep `AHCCDB` between sessions. It's written to disk when you log out or `/reload`.
+`## SavedVariables: CraftBasketDB` in the `.toc` file tells the game to keep `CraftBasketDB` between sessions. It's written to disk when you log out or `/reload`.
 
 Always check before making a default, or you'd erase what was saved:
 
@@ -951,15 +951,15 @@ if not MyDB then
 end
 ```
 
-**What's in `AHCCDB`:**
+**What's in `CraftBasketDB`:**
 
 | Part | Holds |
 |---|---|
-| `AHCCDB.list` | The current list. Each item has `itemID` and `qty` |
-| `AHCCDB.savedLists` | Saved lists, stored by name |
-| `AHCCDB.names` | Names of items the addon has seen, stored by item ID. The dropdown searches these |
-| `AHCCDB.prices` | The lowest price for one of each item, in copper, stored by item ID |
-| `AHCCDB.scanTime` | When your last scan came in, in seconds. 0 if you haven't scanned yet |
+| `CraftBasketDB.list` | The current list. Each item has `itemID` and `qty` |
+| `CraftBasketDB.savedLists` | Saved lists, stored by name |
+| `CraftBasketDB.names` | Names of items the addon has seen, stored by item ID. The dropdown searches these |
+| `CraftBasketDB.prices` | The lowest price for one of each item, in copper, stored by item ID |
+| `CraftBasketDB.scanTime` | When your last scan came in, in seconds. 0 if you haven't scanned yet |
 
 ### Slash commands
 A numbered global for what you type, and a function with the matching name.
@@ -971,14 +971,14 @@ SlashCmdList["HELLO"] = function(text)
 end
 ```
 
-**In the project:** `/ahcc`.
+**In the project:** `/cbasket`.
 
 ### Handy chat commands for testing
 
 | Command | What it does |
 |---|---|
 | `/reload` | Loads your latest code |
-| `/dump AHCCDB.list` | Shows what's in a table |
+| `/dump CraftBasketDB.list` | Shows what's in a table |
 | `/run print("hi")` | Runs a line of Lua. It can't see `local` variables |
 | `/console scriptErrors 1` | Shows a window whenever your code has an error. `0` turns it off again |
 
@@ -1003,7 +1003,7 @@ Not in the addon yet.
 | `text.gmatch(...)` | `text` isn't passed in, so it errors | Use a colon: `text:gmatch(...)` |
 | `SetScript("OnClick", doThing())` | Runs it now, not on the click | Leave off the `()` |
 | `row.qty - 1` | `row.qty` is a box, not a number | `row.qty:GetNumber() - 1` |
-| `saved = AHCCDB.list` | Both names are the same list | Copy it with `copyList` |
+| `saved = CraftBasketDB.list` | Both names are the same list | Copy it with `copyList` |
 | `{item.itemID, item.qty}` | Stored as 1 and 2, with no names | Name them: `{itemID = ..., qty = ...}` |
 | `savedLists.name` | Looks for a key called "name" | `savedLists[name]` |
 | `itemID = price` to store an item's price | Changes `itemID` itself, and nothing is stored | Put it in a table: `prices[itemID] = price` |
@@ -1028,10 +1028,10 @@ Not in the addon yet.
 | `for number = ...` with `index` inside the loop | `index` doesn't exist, so it's `nil` | Use the same name in both places |
 | `last == total` to spot the last listing | They're numbered from 0, so the last one is `total - 1` and this is never true | `last == total - 1` |
 | `readGroup(first, total)` for the next group | `first` hasn't changed, so it reads the same group forever | `readGroup(last + 1, total)` |
-| `AHCCDB.scanTime[index] = ...` | `[ ]` only works on a table, and this is a number, so it errors | `AHCCDB.scanTime = ...` |
+| `CraftBasketDB.scanTime[index] = ...` | `[ ]` only works on a table, and this is a number, so it errors | `CraftBasketDB.scanTime = ...` |
 | Working out a wait without the time now | The answer never changes, so you'd wait forever | End with `- GetServerTime()` |
 | `GetCoinTextureString(listTotal())` | Both answers go in, and the second one sets the size of the coins | Catch them first, then pass one by its name |
-| `AHCCDB.list.cost` | The list only holds items, so there's nothing called `cost` and it's `nil` | Use the total that `listTotal()` gives back |
+| `CraftBasketDB.list.cost` | The list only holds items, so there's nothing called `cost` and it's `nil` | Use the total that `listTotal()` gives back |
 | `"5g" .. "Missing: 1"` | `5gMissing: 1`, because `..` adds no space | Put the space inside the quotes: `" Missing: 1"` |
 | `local a, b = event()` | `event` is only the event's name as text, so it errors | Name the values after `event` in the function's `()` |
 | `GetMoney > price` | Compares the function itself with a number, so it errors | Run it: `GetMoney() > price` |

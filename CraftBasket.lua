@@ -1,25 +1,25 @@
-if not AHCCDB then
-    AHCCDB = {}
+if not CraftBasketDB then
+    CraftBasketDB = {}
 end
-if not AHCCDB.list then
-    AHCCDB.list = {}
+if not CraftBasketDB.list then
+    CraftBasketDB.list = {}
 end
-if not AHCCDB.names then
-    AHCCDB.names = {}
+if not CraftBasketDB.names then
+    CraftBasketDB.names = {}
 end
-if not AHCCDB.savedLists then
-    AHCCDB.savedLists = {}
+if not CraftBasketDB.savedLists then
+    CraftBasketDB.savedLists = {}
 end
-if not AHCCDB.prices then
-    AHCCDB.prices = {}
+if not CraftBasketDB.prices then
+    CraftBasketDB.prices = {}
 end
-if not AHCCDB.scanTime then
-    AHCCDB.scanTime = 0
+if not CraftBasketDB.scanTime then
+    CraftBasketDB.scanTime = 0
 end
 local refreshList
 local refreshSavedLists
 local function findItem (itemID)
-    for index, item in ipairs (AHCCDB.list) do
+    for index, item in ipairs (CraftBasketDB.list) do
         if item.itemID == itemID then
             return index
         end
@@ -37,31 +37,31 @@ local function nameMatches (name, typed)
     return true
 end
 -- Temporary tests, delete when they pass
-print("AHCC test 1, should be true:", nameMatches("Copper Ore", "ore cop"))
-print("AHCC test 2, should be true:", nameMatches("Copper Ore", "COPPER"))
-print("AHCC test 3, should be false:", nameMatches("Copper Ore", "copper bar"))
+print("CraftBasket test 1, should be true:", nameMatches("Copper Ore", "ore cop"))
+print("CraftBasket test 2, should be true:", nameMatches("Copper Ore", "COPPER"))
+print("CraftBasket test 3, should be false:", nameMatches("Copper Ore", "copper bar"))
 local function rememberName (itemID)
     local name = C_Item.GetItemNameByID(itemID)
     if name then
-        AHCCDB.names[itemID] = name
+        CraftBasketDB.names[itemID] = name
     end
 end
 local function rememberPrice (itemID, count, buyout)
     if itemID and count > 0 and buyout > 0 then
         buyout = math.floor(buyout/count)
-        if AHCCDB.prices[itemID] == nil or AHCCDB.prices[itemID] > buyout then
-            AHCCDB.prices[itemID] = buyout
+        if CraftBasketDB.prices[itemID] == nil or CraftBasketDB.prices[itemID] > buyout then
+            CraftBasketDB.prices[itemID] = buyout
         end
     end
 end
 -- Temporary tests with a made-up item, delete when they pass
 rememberPrice(-1, 3, 250)
-print("AHCC price test 1, should be 83:", AHCCDB.prices[-1])
+print("CraftBasket price test 1, should be 83:", CraftBasketDB.prices[-1])
 rememberPrice(-1, 10, 400)
-print("AHCC price test 2, should be 40:", AHCCDB.prices[-1])
+print("CraftBasket price test 2, should be 40:", CraftBasketDB.prices[-1])
 rememberPrice(-1, 1, 90)
-print("AHCC price test 3, should be 40:", AHCCDB.prices[-1])
-AHCCDB.prices[-1] = nil
+print("CraftBasket price test 3, should be 40:", CraftBasketDB.prices[-1])
+CraftBasketDB.prices[-1] = nil
 local browseWatcher = CreateFrame("Frame")
 browseWatcher:RegisterEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
 browseWatcher:RegisterEvent("AUCTION_HOUSE_BROWSE_RESULTS_ADDED")
@@ -76,9 +76,9 @@ local function addItem (itemID, qty)
     local index = findItem(itemID)
     qty = qty or 1
     if index then
-        AHCCDB.list[index].qty = AHCCDB.list[index].qty + qty;
+        CraftBasketDB.list[index].qty = CraftBasketDB.list[index].qty + qty;
     else
-        table.insert(AHCCDB.list, {itemID = itemID, qty = qty})
+        table.insert(CraftBasketDB.list, {itemID = itemID, qty = qty})
     end
     rememberName(itemID)
     refreshList()
@@ -86,14 +86,14 @@ end
 local function removeItem (itemID) 
     local index = findItem(itemID)
     if index then
-        table.remove(AHCCDB.list, index)
+        table.remove(CraftBasketDB.list, index)
     end
     refreshList()
 end
 local function setQty (itemID, qty)
     local index = findItem(itemID)
     if index then
-        AHCCDB.list[index].qty = math.max(1,qty)
+        CraftBasketDB.list[index].qty = math.max(1,qty)
     end
     refreshList()
 end
@@ -105,15 +105,15 @@ local function copyList (list)
     return copy
 end
 local function saveList (name)
-    AHCCDB.savedLists[name] = copyList(AHCCDB.list)
+    CraftBasketDB.savedLists[name] = copyList(CraftBasketDB.list)
     refreshSavedLists()
 end
 local loadMode = "add"
 local function loadList (name)
-    local saved = AHCCDB.savedLists[name]
+    local saved = CraftBasketDB.savedLists[name]
     if saved then
         if loadMode == "replace" then
-            AHCCDB.list = copyList(saved)
+            CraftBasketDB.list = copyList(saved)
             refreshList()
         else
             for index, item in ipairs(saved) do
@@ -123,12 +123,12 @@ local function loadList (name)
     end
 end
 local function deleteList (name)
-    AHCCDB.savedLists[name] = nil
+    CraftBasketDB.savedLists[name] = nil
     refreshSavedLists()
 end
 
 
-local mainFrame = CreateFrame("Frame", "AHCCMainFrame", UIParent, "BasicFrameTemplateWithInset")
+local mainFrame = CreateFrame("Frame", "CraftBasketFrame", UIParent, "BasicFrameTemplateWithInset")
 
 local listPanel = CreateFrame("Frame", nil, mainFrame)
 listPanel:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 10, -30)
@@ -144,10 +144,10 @@ scanButton:SetText("Scan AH")
 local scanWatcher = CreateFrame("Frame")
 local function finishScan ()
     local priced = 0
-    for itemID, price in pairs(AHCCDB.prices) do
+    for itemID, price in pairs(CraftBasketDB.prices) do
         priced = priced + 1
     end
-    print("AHCC: Scan finished, items with a price:", priced)
+    print("CraftBasket: Scan finished, items with a price:", priced)
     refreshList() -- Show the new prices
 end
 local groupSize = 1000
@@ -170,22 +170,22 @@ scanWatcher:SetScript("OnEvent", function (self, event)
     scanWatcher:UnregisterEvent("REPLICATE_ITEM_LIST_UPDATE") -- The game sends this event more than once
     local total = C_AuctionHouse.GetNumReplicateItems()
     if total == 0 then
-        print("AHCC: The scan came back empty, try again later")
+        print("CraftBasket: The scan came back empty, try again later")
         return
     end
-    print("AHCC: Reading listings:", total)
-    AHCCDB.prices = {} -- Start empty, so prices from an older scan don't stay
-    AHCCDB.scanTime = GetServerTime()
+    print("CraftBasket: Reading listings:", total)
+    CraftBasketDB.prices = {} -- Start empty, so prices from an older scan don't stay
+    CraftBasketDB.scanTime = GetServerTime()
     readGroup(0, total)
 end)
 local scanWait = 15 * 60 -- 15 minutes, in seconds
 scanButton:SetScript("OnClick", function (self)
-    local wait = AHCCDB.scanTime + scanWait - GetServerTime()
+    local wait = CraftBasketDB.scanTime + scanWait - GetServerTime()
     if wait > 0 then
-        print("AHCC: Minutes until you can scan again:", math.ceil(wait / 60))
+        print("CraftBasket: Minutes until you can scan again:", math.ceil(wait / 60))
         return
     end
-    print("AHCC: Scanning, this can take a minute")
+    print("CraftBasket: Scanning, this can take a minute")
     scanWatcher:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
     C_AuctionHouse.ReplicateItems()
 end)
@@ -219,7 +219,7 @@ local function findMatches (typed)
     if typed == "" then
         return {}
     end
-    for itemID, name in pairs(AHCCDB.names) do
+    for itemID, name in pairs(CraftBasketDB.names) do
         if nameMatches(name, typed) then
             table.insert(matches, {itemID = itemID, name = name})
         end
@@ -278,7 +278,7 @@ addItemButton:SetScript("OnClick", function (self)
         addItem(itemID)
         textEntryBox:SetText("")
     else
-        print("AHCC: Item was not found")
+        print("CraftBasket: Item was not found")
     end 
 end)
 hooksecurefunc(ChatFrameUtil, "InsertLink", function (link)
@@ -390,8 +390,8 @@ totalLabel:SetPoint("RIGHT", listPanel, "BOTTOMRIGHT", -100, 15)
 local ageLabel = mainFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 ageLabel:SetPoint("RIGHT", mainFrame, "TOPRIGHT", -30, -11)
 local function showAge ()
-    local minutes = math.floor((GetServerTime() - AHCCDB.scanTime) / 60)
-    if AHCCDB.scanTime == 0 then
+    local minutes = math.floor((GetServerTime() - CraftBasketDB.scanTime) / 60)
+    if CraftBasketDB.scanTime == 0 then
         ageLabel:SetText("No prices yet")
     elseif minutes < 60 then
         ageLabel:SetText("Prices from " .. minutes .. " min ago")
@@ -402,14 +402,14 @@ local function showAge ()
     end
 end
 local function itemCost (item)
-    local price = AHCCDB.prices[item.itemID]
+    local price = CraftBasketDB.prices[item.itemID]
     if price then
         return price * item.qty
     end
 end
 local function listTotal ()
     local total, missing = 0, 0
-    for index, item in ipairs(AHCCDB.list) do
+    for index, item in ipairs(CraftBasketDB.list) do
         local cost = itemCost(item)
         if cost then
             total = total + cost
@@ -420,7 +420,7 @@ local function listTotal ()
     return total, missing
 end
 function refreshList () 
-    for index, item in ipairs(AHCCDB.list) do
+    for index, item in ipairs(CraftBasketDB.list) do
         local row = rows[index] or createRow(index)
         row.name:SetText(C_Item.GetItemNameByID(item.itemID) or item.itemID)
         row.qty:SetText(item.qty)
@@ -433,12 +433,12 @@ function refreshList ()
         end
         row:Show()
     end
-    local first = #AHCCDB.list + 1
+    local first = #CraftBasketDB.list + 1
     local last = #rows
     for index = first, last do 
         rows[index]:Hide()
     end
-    listContent:SetHeight(math.max(1, #AHCCDB.list * 24))
+    listContent:SetHeight(math.max(1, #CraftBasketDB.list * 24))
 
     local total, missing = listTotal()
     local text = "Total: " .. C_CurrencyInfo.GetCoinTextureString(total)
@@ -499,7 +499,7 @@ importButton:SetScript("OnClick", function (self)
             if itemID then
                 addItem(itemID)
             else
-                print("AHCC: Item was not found:", name)
+                print("CraftBasket: Item was not found:", name)
             end
         end
     end
@@ -530,7 +530,7 @@ listNameBox:SetPoint("RIGHT", saveButton, "LEFT", -8, 0)
 listNameBox:SetHeight(20)
 listNameBox:SetAutoFocus(false)
 
-StaticPopupDialogs["AHCC_OVERWRITE_LIST"] = {
+StaticPopupDialogs["CRAFTBASKET_OVERWRITE_LIST"] = {
     text = "You already have a saved list called \"%s\". Save over it?",
     button1 = "Yes",
     button2 = "No",
@@ -540,33 +540,33 @@ StaticPopupDialogs["AHCC_OVERWRITE_LIST"] = {
         saveList(data)
         listNameBox:SetText("")
         listNameBox:ClearFocus()
-        print("AHCC: Saved list:", data)
+        print("CraftBasket: Saved list:", data)
     end
 }
 
 saveButton:SetScript("OnClick", function (self)
     local name = listNameBox:GetText()
     if name ~= "" then 
-        if AHCCDB.savedLists[name] then
-            StaticPopup_Show("AHCC_OVERWRITE_LIST", name, nil, name)
+        if CraftBasketDB.savedLists[name] then
+            StaticPopup_Show("CRAFTBASKET_OVERWRITE_LIST", name, nil, name)
         else
             saveList(name)
             listNameBox:SetText("")
             listNameBox:ClearFocus()
-            print("AHCC: Saved list:", name)
+            print("CraftBasket: Saved list:", name)
         end
     else
-        print("AHCC: Type a name for the list first")
+        print("CraftBasket: Type a name for the list first")
     end
 end)
 
 mainFrame.title = mainFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 mainFrame.title:SetPoint("TOPLEFT", mainFrame.TitleBg, "TOPLEFT", 5, -3)
-mainFrame.title:SetText("Auction House Shopping List")
+mainFrame.title:SetText("CraftBasket")
 
 local tabButton = CreateFrame("Button", nil, mainFrame, "UIPanelButtonTemplate")
 tabButton:SetPoint("CENTER",mainFrame, "TOP", 0,-11)
-tabButton:SetSize(mainFrame.title:GetStringWidth(), mainFrame.title:GetStringHeight() * 1.5)
+tabButton:SetSize(160, 18)
 tabButton:SetText("Professions")
 
 local function ShowTab (tabNumber)
@@ -613,7 +613,7 @@ addViewedButton:SetScript("OnClick", function (self)
         local itemID = buyPage:GetItemID()
         addItem(itemID)
     else
-        print("AHCC: Open an item's buy page first")
+        print("CraftBasket: Open an item's buy page first")
     end
 end)
 
@@ -628,7 +628,7 @@ buyButton:SetPoint("BOTTOMRIGHT", listPanel, "BOTTOMRIGHT", -4, 4)
 buyButton:SetText("Buy Next")
 
 local function nextToBuy ()
-    for index, item in ipairs(AHCCDB.list) do
+    for index, item in ipairs(CraftBasketDB.list) do
         if not skipped[item.itemID] then
             return item
         end
@@ -637,12 +637,12 @@ end
 local function stopBuying ()
     buying = nil
     buyButton:SetEnabled(true)
-    StaticPopup_Hide("AHCC_BUY_ITEM")
+    StaticPopup_Hide("CRAFTBASKET_BUY_ITEM")
 end
 buyButton:SetScript("OnClick", function (self)
     local item = nextToBuy()
     if not item then
-        print("AHCC: That was the end of your list")
+        print("CraftBasket: That was the end of your list")
         skipped = {} -- The next click starts from the top again
         return
     end
@@ -675,9 +675,9 @@ buyWatcher:SetScript("OnEvent", function (self, event, priceOne, priceTwo)
         end
         local what = buying.qty .. " " .. buying.name
         local cost = C_CurrencyInfo.GetCoinTextureString(priceTwo)
-        StaticPopup_Show("AHCC_BUY_ITEM", what, cost)
+        StaticPopup_Show("CRAFTBASKET_BUY_ITEM", what, cost)
     elseif event == "COMMODITY_PURCHASE_SUCCEEDED" then
-        print("AHCC: Bought", buying.qty, buying.name)
+        print("CraftBasket: Bought", buying.qty, buying.name)
         removeItem(buying.itemID)
         stopBuying()
     else
@@ -685,7 +685,7 @@ buyWatcher:SetScript("OnEvent", function (self, event, priceOne, priceTwo)
     end
 end)
 
-StaticPopupDialogs["AHCC_BUY_ITEM"] = {
+StaticPopupDialogs["CRAFTBASKET_BUY_ITEM"] = {
     text = "Buy %s for %s?",
     button1 = "Yes",
     button2 = "No",
@@ -701,7 +701,7 @@ StaticPopupDialogs["AHCC_BUY_ITEM"] = {
 }
 
 function skipItem (reason)
-    print("AHCC:", reason, buying.name)
+    print("CraftBasket:", reason, buying.name)
     skipped[buying.itemID] = true
     C_AuctionHouse.CancelCommoditiesPurchase()
     stopBuying()
@@ -733,7 +733,7 @@ local savedContent = CreateFrame("Frame", nil, savedScrollFrame)
 savedContent:SetSize(400, 1)
 savedScrollFrame:SetScrollChild(savedContent)
 
-StaticPopupDialogs["AHCC_DELETE_LIST"] = {
+StaticPopupDialogs["CRAFTBASKET_DELETE_LIST"] = {
     text  = "Would you like to delete the current list: %s",
     button1 = "Yes",
     button2 = "No",
@@ -744,7 +744,7 @@ StaticPopupDialogs["AHCC_DELETE_LIST"] = {
     end
 }
 
-StaticPopupDialogs["AHCC_REPLACE_LIST"] = {
+StaticPopupDialogs["CRAFTBASKET_REPLACE_LIST"] = {
     text = "Replace your current shopping list with \"%s\"?",
     button1 = "Yes",
     button2 = "No",
@@ -770,7 +770,7 @@ local function createSavedRow (index)
     row.delete:SetPoint("RIGHT", row, "RIGHT", -4, 0)
     row.delete:SetText("Delete")
     row.delete:SetScript("OnClick", function (self)
-        StaticPopup_Show("AHCC_DELETE_LIST", row.listName, nil, row.listName)
+        StaticPopup_Show("CRAFTBASKET_DELETE_LIST", row.listName, nil, row.listName)
     end)
 
     row.load = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
@@ -779,7 +779,7 @@ local function createSavedRow (index)
     row.load:SetText("Load")
     row.load:SetScript("OnClick", function (self)
         if loadMode == "replace" then
-            StaticPopup_Show("AHCC_REPLACE_LIST", row.listName, nil, row.listName)
+            StaticPopup_Show("CRAFTBASKET_REPLACE_LIST", row.listName, nil, row.listName)
         else
             loadList(row.listName)
             ShowTab(1)
@@ -792,7 +792,7 @@ end
 
 local function getSavedNames ()
     local names = {}
-    for name, list in pairs(AHCCDB.savedLists) do
+    for name, list in pairs(CraftBasketDB.savedLists) do
         table.insert(names, name)
     end
     table.sort(names)
@@ -831,7 +831,7 @@ local function AttachToAH ()
         mainFrame:Show()
     end)
     AuctionHouseFrame:HookScript("OnHide", function (self)
-        StaticPopup_Hide("AHCC_BUY_ITEM")
+        StaticPopup_Hide("CRAFTBASKET_BUY_ITEM")
         mainFrame:Hide()
     end)
 end
@@ -852,10 +852,10 @@ mainFrame:SetScript("OnDragStop", function (self)
 end)
 
 mainFrame:Hide()
-SLASH_AHCC1 = "/ahcc"
-SlashCmdList["AHCC"] = function ()
+SLASH_CRAFTBASKET1 = "/cbasket"
+SlashCmdList["CRAFTBASKET"] = function ()
     if not AuctionHouseFrame or not AuctionHouseFrame:IsShown() then
-        print("AHCC: Open the Auction House first.")
+        print("CraftBasket: Open the Auction House first.")
         return
     end
     if mainFrame:IsShown() then
@@ -865,4 +865,4 @@ SlashCmdList["AHCC"] = function ()
     end
 end
 
-table.insert(UISpecialFrames, "AHCCMainFrame")
+table.insert(UISpecialFrames, "CraftBasketFrame")
