@@ -305,6 +305,8 @@ textEntryBox:SetScript("OnEnterPressed", function (self)
     local itemID = text ~= "" and addTyped()
     if itemID then
         text = C_Item.GetItemNameByID(itemID) or text -- So an ID or a link searches by name
+    elseif text ~= "" then
+        print("CraftBasket: Only searched, no exact match to add for:", text)
     end
     searchAH(text)
     self:ClearFocus()
@@ -462,6 +464,7 @@ local function listTotal ()
 end
 function refreshList () 
     for index, item in ipairs(CraftBasketDB.list) do
+        rememberName(item.itemID) -- The name may not have been loaded yet when it was added
         local row = rows[index] or createRow(index)
         row.name:SetText(C_Item.GetItemNameByID(item.itemID) or item.itemID)
         row.qty:SetText(item.qty)
@@ -655,8 +658,22 @@ local savedListsButton = CreateFrame("Button", nil, listPanel, "UIPanelButtonTem
 savedListsButton:SetSize(90, 22)
 savedListsButton:SetPoint("BOTTOMLEFT", listPanel, "BOTTOMLEFT", 4, 4)
 savedListsButton:SetText("Saved Lists")
+StaticPopupDialogs["CRAFTBASKET_SAVED_HELP"] = {
+    text = "Saved Lists\n\n" ..
+        "Save: type a name at the top and click Save to keep a copy of your shopping list.\n\n" ..
+        "Load: puts a saved list into your shopping list. The button at the bottom left picks how:\n\n" ..
+        "Loading: Add keeps what's on your list and adds the saved items to it.\n\n" ..
+        "Loading: Replace clears your list first, then loads the saved one.",
+    button1 = "Got it",
+    timeout = 0,
+    hideOnEscape = true
+}
 savedListsButton:SetScript("OnClick", function (self)
     ShowTab(3)
+    if not CraftBasketDB.seenSavedHelp then -- Only the first time
+        CraftBasketDB.seenSavedHelp = true
+        StaticPopup_Show("CRAFTBASKET_SAVED_HELP")
+    end
 end)
 
 local addViewedButton = CreateFrame("Button", nil, listPanel, "UIPanelButtonTemplate")
@@ -697,9 +714,13 @@ local function stopBuying ()
 end
 buyButton:SetScript("OnClick", function (self)
     local item = nextToBuy()
+    local fromTop = not item
+    if fromTop then -- Everything left was skipped, so start from the top again
+        skipped = {}
+        item = nextToBuy()
+    end
     if not item then
-        print("CraftBasket: That was the end of your list")
-        skipped = {} -- The next click starts from the top again
+        print("CraftBasket: Your list is empty")
         return
     end
     local name = C_Item.GetItemNameByID(item.itemID) or item.itemID
@@ -708,6 +729,9 @@ buyButton:SetScript("OnClick", function (self)
     -- This has to come before the button changes, or the game blocks it
     C_AuctionHouse.StartCommoditiesPurchase(thisBuy.itemID, thisBuy.qty)
     buyButton:SetEnabled(false) -- Grey until this one is done
+    if fromTop and #CraftBasketDB.list > 1 then
+        print("CraftBasket: Starting from the top of your list again")
+    end
     C_Timer.After(10, function ()
         if buying == thisBuy and not thisBuy.answered then
             skipItem("No answer for")
@@ -735,6 +759,7 @@ buyWatcher:SetScript("OnEvent", function (self, event, priceOne, priceTwo)
         StaticPopup_Show("CRAFTBASKET_BUY_ITEM", what, cost)
     elseif event == "COMMODITY_PURCHASE_SUCCEEDED" then
         print("CraftBasket: Bought", buying.qty, buying.name)
+        rememberName(buying.itemID) -- So you can add it again by name
         removeItem(buying.itemID)
         stopBuying()
     else
@@ -780,6 +805,14 @@ loadModeButton:SetScript("OnClick", function (self)
         loadMode = "add"
         self:SetText("Loading: Add")
     end
+end)
+
+local tutorialButton = CreateFrame("Button", nil, savedPanel, "UIPanelButtonTemplate")
+tutorialButton:SetSize(150, 22)
+tutorialButton:SetPoint("BOTTOMRIGHT", savedPanel, "BOTTOMRIGHT", -4, 4)
+tutorialButton:SetText("See Tutorial Again")
+tutorialButton:SetScript("OnClick", function (self)
+    StaticPopup_Show("CRAFTBASKET_SAVED_HELP")
 end)
 
 local savedScrollFrame = CreateFrame("ScrollFrame", nil, savedBox, "UIPanelScrollFrameTemplate")

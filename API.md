@@ -735,6 +735,7 @@ StaticPopup_Show("MYADDON_FEED", "a bone", "Rex")   -- Feed a bone to Rex?
 | `CRAFTBASKET_REPLACE_LIST` | You load a list in Replace mode |
 | `CRAFTBASKET_OVERWRITE_LIST` | You save under a name that's already used |
 | `CRAFTBASKET_BUY_ITEM` | The final price came in and you have enough gold |
+| `CRAFTBASKET_SAVED_HELP` | The first time you open Saved Lists, or when you click See Tutorial Again. It only explains how loading works |
 
 ---
 
@@ -901,7 +902,7 @@ Materials are bought in two steps, and the game only holds one purchase at a tim
 
 None of them give anything back. The answers arrive as the `COMMODITY_...` events in section 12.
 
-**In the project:** Buy Next starts, Yes in the popup confirms, and `skipItem` cancels. If no price arrives within 10 seconds, the item is skipped. The game may show "Internal auction error" when you cancel, which is harmless.
+**In the project:** Buy Next starts, Yes in the popup confirms, and `skipItem` cancels. If no price arrives within 10 seconds, the item is skipped. Once everything left has been skipped, Buy Next starts from the top of the list again. The game may show "Internal auction error" when you cancel, which is harmless.
 
 ### `C_Timer.After(seconds, yourFunction)`
 Runs your function once, after that many seconds. With 0, it runs as soon as the game has drawn its next picture. The code below it doesn't wait.
@@ -977,6 +978,7 @@ end
 | `CraftBasketDB.names` | Names of items the addon has seen, stored by item ID. The dropdown searches these |
 | `CraftBasketDB.prices` | The lowest price for one of each item, in copper, stored by item ID |
 | `CraftBasketDB.scanTime` | When your last scan came in, in seconds. 0 if you haven't scanned yet |
+| `CraftBasketDB.seenSavedHelp` | `true` once you've seen the Saved Lists explanation, so it doesn't show again |
 
 ### Slash commands
 A numbered global for what you type, and a function with the matching name.
