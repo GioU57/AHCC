@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Addon auction quiz</title>
+<meta name="claude:search" content="A quiz game about Lua and World of Warcraft addon functions, and the reasons behind an addon's code. You answer ten questions a round, some multiple choice and some typed, to win gold from a dwarf auctioneer. Burgundy auction hall look, with topic filters, progress per topic and a round of missed questions. Also a flashcard, trivia or study game.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link href="https://fonts.googleapis.com/css2?family=Germania+One&family=Alegreya+Sans:wght@400;500;700;800&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--wine:#4b0f2b;--deep:#2f0719;--rose:#8c2148;--card:#fff5f1;--ink:#2a0a19;--soft:#72465a;--line:#e5c5c9;--gold:#ffc62e;--teal:#0b6b67;--tealbg:#d5f0ea;--bad:#b3202c;--badbg:#ffdcd9}
+*{box-sizing:border-box;min-width:0}
+html,body{min-height:100%}
+body{margin:0;background:var(--wine);color:#ffeef0;font:17px/1.5 "Alegreya Sans",system-ui,sans-serif;overflow-x:clip}
+main{max-width:1180px;margin:auto;padding:20px max(16px,3vw) 48px}
+header{display:flex;flex-wrap:wrap;gap:6px 24px;align-items:end;justify-content:space-between;margin-bottom:16px}
+h1{font:400 clamp(32px,5vw,46px)/1.05 "Germania One",serif;margin:0}
+header p{margin:0;color:#f3c4cf}
+.purse{font:400 26px/1 "Germania One",serif;color:var(--gold)}
+.purse small{font:500 15px/1 "Alegreya Sans",sans-serif;color:#f3c4cf;margin-left:10px}
+.hall{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);border-radius:18px;overflow:hidden;background:var(--deep)}
+.stage{background:var(--rose);display:flex;flex-direction:column;justify-content:end;position:relative}
+.stage svg{display:block;width:100%;height:100%;min-height:380px}
+.say{position:absolute;inset:16px 16px auto;background:var(--card);color:var(--ink);border-radius:14px;padding:10px 14px;font-weight:700;line-height:1.3}
+.card{background:var(--card);color:var(--ink);padding:clamp(18px,3vw,32px);min-height:500px;display:flex;flex-direction:column}
+.bar{height:8px;background:var(--line);border-radius:9px;overflow:hidden;margin:8px 0 18px}.bar i{display:block;height:100%;background:var(--teal)}
+.meta{display:flex;justify-content:space-between;gap:12px;color:var(--soft);font-weight:500}
+h2{font:700 clamp(20px,2.6vw,25px)/1.3 "Alegreya Sans",sans-serif;margin:0 0 14px;text-wrap:pretty}
+pre{overflow-x:auto;background:var(--deep);color:#ffe9ec;border-radius:10px;padding:12px 14px;margin:0 0 14px;font:500 14px/1.55 "JetBrains Mono",monospace}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;min-height:44px;border:0;border-radius:10px;padding:9px 16px;font-weight:700}
+:focus-visible{outline:3px solid var(--gold);outline-offset:2px}.card :focus-visible{outline-color:var(--teal)}
+.opts{display:grid;gap:10px}
+.opt{display:flex;gap:12px;align-items:baseline;text-align:left;background:#fff;border:2px solid var(--line);font-weight:500;overflow-wrap:anywhere}
+.opt b{color:var(--soft)}
+.opt:hover:enabled{border-color:var(--rose)}.opt:disabled{cursor:default;opacity:1;color:inherit}
+.opt.right{background:var(--tealbg);border-color:var(--teal)}.opt.wrong{background:var(--badbg);border-color:var(--bad)}
+form{display:flex;gap:10px;flex-wrap:wrap}
+form input{flex:1 1 200px;min-height:48px;border:2px solid var(--line);border-radius:10px;background:#fff;padding:8px 14px;font:500 16px "JetBrains Mono",monospace}
+.go{background:var(--rose);color:#fff}.go:hover{background:var(--wine)}.gold{background:var(--gold);color:var(--ink)}
+.plain{background:transparent;border:2px solid var(--line)}
+.why{margin-top:16px;padding:14px 16px;border-radius:10px;background:var(--tealbg)}.why.no{background:var(--badbg)}
+.why strong{display:block}.why p{margin:2px 0 0}
+.foot{margin-top:auto;padding-top:18px;display:flex;flex-wrap:wrap;gap:10px}
+.score{font:400 58px/1 "Germania One",serif;color:var(--rose);margin:6px 0 10px}
+.missed{margin:0 0 6px;padding:0;list-style:none}.missed li{border-top:1px solid var(--line);padding:10px 0}.missed span{color:var(--teal);font-weight:700;display:block}
+section h3{font:400 28px/1.1 "Germania One",serif;margin:34px 0 4px}
+section>p{margin:0 0 14px;color:#f3c4cf}
+.topics{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
+.topic{background:var(--deep);color:#ffeef0;text-align:left;border:2px solid transparent}
+.topic[aria-pressed=true]{border-color:var(--gold)}
+.topic span{display:flex;justify-content:space-between;gap:8px}.topic em{font-style:normal;color:#f3c4cf;font-weight:500}
+.topic i{display:block;height:6px;border-radius:6px;background:var(--rose);margin-top:8px;overflow:hidden}.topic i u{display:block;height:100%;background:var(--gold)}
+.tools{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px;align-items:center}
+.ghost{background:transparent;border:2px solid #a8496b;color:#ffeef0}.ghost:disabled{opacity:.5;cursor:default}
+#gavel{transform-box:fill-box;transform-origin:90% 90%}
+.hit #gavel{animation:hit .35s ease-in 1}@keyframes hit{50%{transform:rotate(-38deg)}}
+@media(prefers-reduced-motion:reduce){.hit #gavel{animation:none}}
+@media(max-width:760px){.hall{grid-template-columns:minmax(0,1fr)}.stage{height:230px;background:var(--wine);overflow:hidden}.stage svg{min-height:0;position:absolute;right:0;bottom:-70px;width:275px;height:330px}.say{right:58%;font-size:15px}.card{min-height:0}}
+</style></head><body><main>
+<header><div><h1>Addon auction quiz</h1><p id="upd"></p></div><div class="purse"><span id="gold">0</span> gold<small id="streak"></small></div></header>
+<div class="hall">
+<div class="stage" id="stage"><div class="say" id="say" aria-live="polite"></div>
+<svg id="art" viewBox="0 0 400 480" preserveAspectRatio="xMidYMax slice" role="img" aria-label="A dwarf auctioneer behind a podium, with a pile of gold coins that grows as you win">
+<rect width="400" height="480" fill="#8c2148"/><path d="M0 0H70Q50 200 84 480H0ZM400 0H330Q350 200 316 480H400Z" fill="#5f1231"/><path d="M0 0H34Q18 220 44 480H0ZM400 0H366Q382 220 356 480H400Z" fill="#4b0f2b"/>
+<ellipse cx="200" cy="300" rx="150" ry="150" fill="#a93860"/>
+<path d="M112 400Q112 268 200 268T288 400Z" fill="#0b6b67"/><path d="M200 268Q288 268 288 400H236Q250 310 200 268Z" fill="#074c4a"/>
+<circle cx="200" cy="222" r="52" fill="#f3b48e"/><path d="M200 170A52 52 0 0 1 200 274Q236 222 200 170Z" fill="#dd9370"/>
+<path d="M142 212Q138 340 200 348Q262 340 258 212Q240 246 200 244Q160 246 142 212Z" fill="#e8702a"/><path d="M258 212Q262 340 200 348Q246 300 236 238Q250 232 258 212Z" fill="#c4521a"/>
+<path d="M200 232Q176 226 158 246Q182 262 200 248Q218 262 242 246Q224 226 200 232Z" fill="#f58a45"/>
+<g id="face"></g><ellipse cx="200" cy="230" rx="13" ry="10" fill="#e08a68"/>
+<path d="M140 190Q146 118 200 112Q254 118 260 190Q200 168 140 190Z" fill="#ffc62e"/><path d="M200 112Q254 118 260 190Q236 178 216 176Q232 140 200 112Z" fill="#dc9a12"/><path d="M134 196Q200 166 266 196L262 182Q200 154 138 182Z" fill="#fff5f1"/>
+<g id="gavel"><path d="M282 356L330 286" stroke="#7a3d1c" stroke-width="11" stroke-linecap="round"/><rect x="302" y="256" width="62" height="34" rx="6" transform="rotate(35 333 273)" fill="#a85a2a"/><rect x="302" y="256" width="62" height="11" rx="5" transform="rotate(35 333 273)" fill="#cf7d45"/></g>
+<circle cx="284" cy="360" r="17" fill="#f3b48e"/><circle cx="118" cy="372" r="17" fill="#f3b48e"/>
+<path d="M70 384H330L312 480H88Z" fill="#6b3216"/><path d="M200 384H330L312 480H200Z" fill="#54250f"/><rect x="56" y="370" width="288" height="22" rx="5" fill="#a85a2a"/><rect x="56" y="370" width="288" height="7" rx="3" fill="#cf7d45"/>
+<g id="coins"></g></svg></div>
+<div class="card" id="card"></div></div>
+<section><h3>Pick your lots</h3><p>Choose topics to practice, or leave them all off for everything. A question counts as learned after two right answers in a row.</p>
+<div class="topics" id="topics"></div>
+<div class="tools"><button class="gold" id="start">Start a new round</button><button class="ghost" id="weak"></button><button class="ghost" id="reset">Reset progress</button></div></section>
+</main>
+<script src="questions.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),Q=window.QUESTIONS,byId=Object.fromEntries(Q.map(q=>[q.id,q]));
+const KEY='ahcc-quiz-v1',SIZE=10;
+let save={stats:{},gold:0,streak:0,topics:[]};
+try{save={...save,...JSON.parse(localStorage.getItem(KEY)||'{}')}}catch{}
+const keep=()=>{try{localStorage.setItem(KEY,JSON.stringify(save))}catch{}};
+const stat=id=>save.stats[id]||{seen:0,right:0,run:0},learned=q=>stat(q.id).run>=2,missed=q=>stat(q.id).seen>0&&stat(q.id).run===0;
+const shuffle=a=>{a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
+// A round: {ids, at, order:{id:[option numbers]}, results:[true/false], picked, typed, sure}
+let R=null,resetSure=false;
+const LINES={start:["What am I bid?","Next lot, step right up!","Who knows this one?"],right:["Sold!","Going, going, yours!","A fine bid!"],wrong:["No sale this time.","Not quite, friend.","That lot will be back."]};
+const say=k=>{$('say').textContent=LINES[k][Math.random()*3|0]};
+function face(m){$('face').innerHTML='<g fill="#2a0a19"><circle cx="180" cy="210" r="5.5"/><circle cx="220" cy="210" r="5.5"/></g>'+(m==='wrong'?'<path d="M168 196l22 7M232 196l-22 7" stroke="#c4521a" stroke-width="7" stroke-linecap="round"/><path d="M188 268q12-9 24 0" stroke="#5f1231" stroke-width="5" fill="none" stroke-linecap="round"/>':'<path d="M168 199q11-9 22-2M232 199q-11-9-22-2" stroke="#c4521a" stroke-width="7" fill="none" stroke-linecap="round"/><path d="M184 260q16 '+(m==='right'?22:10)+' 32 0z" fill="#5f1231"/>')}
+function coins(n){let h='';for(let i=0;i<n;i++){const c=i%5,r=i/5|0,x=112+c*44,y=362-r*11;h+=`<ellipse cx="${x}" cy="${y+5}" rx="19" ry="7" fill="#b87400"/><ellipse cx="${x}" cy="${y}" rx="19" ry="7" fill="#ffc62e"/><ellipse cx="${x-3}" cy="${y-1}" rx="10" ry="3" fill="#ffe08a"/>`}$('coins').innerHTML=h}
+function newRound(weak){
+  const on=save.topics.filter(t=>window.TOPICS.includes(t));
+  let pool=Q.filter(q=>weak?missed(q):!on.length||on.includes(q.topic));
+  if(!pool.length)pool=Q;
+  // Missed first, then new, then half learned, then learned
+  const rank=q=>missed(q)?0:!stat(q.id).seen?1:learned(q)?3:2;
+  const ids=shuffle(pool).map(q=>[rank(q)+Math.random()*1.6,q.id]).sort((a,b)=>a[0]-b[0]).slice(0,SIZE).map(x=>x[1]);
+  R={ids:shuffle(ids),at:0,order:{},results:[],picked:null,typed:''};
+  ids.forEach(id=>{if(byId[id].options)R.order[id]=shuffle(byId[id].options.map((_,i)=>i))});
+  say('start');draw();
+}
+const norm=s=>s.trim().replace(/\s+/g,'').toLowerCase();
+function answer(ok,pick){
+  if(R.results.length>R.at)return;
+  const id=R.ids[R.at],s={...stat(id)};s.seen++;
+  if(ok){s.right++;s.run++;save.streak++;save.gold+=1+(save.streak>=3?1:0)}else{s.run=0;save.streak=0}
+  save.stats[id]=s;R.results.push(ok);R.picked=pick;keep();say(ok?'right':'wrong');
+  if(ok){$('stage').classList.remove('hit');void $('stage').offsetWidth;$('stage').classList.add('hit')}
+  draw();$('next').focus({preventScroll:true});
+}
+function next(){R.at++;R.picked=null;R.typed='';if(R.at<R.ids.length)say('start');draw();const h=$('card').querySelector('h2');h.tabIndex=-1;h.focus({preventScroll:true});if($('typed'))$('typed').focus({preventScroll:true})}
+function draw(){
+  const won=R.results.filter(Boolean).length,done=R.results.length>R.at,last=R.results[R.results.length-1];
+  $('gold').textContent=save.gold;$('streak').textContent=save.streak>1?save.streak+' in a row':'';
+  coins(won);face(R.at>=R.ids.length?'right':done?(last?'right':'wrong'):'');
+  if(R.at>=R.ids.length)drawEnd(won);else{
+    const q=byId[R.ids[R.at]];
+    let h=`<div class="meta"><span>${esc(q.topic)}</span><span>Lot ${R.at+1} of ${R.ids.length}</span></div><div class="bar"><i style="width:${R.results.length/R.ids.length*100}%"></i></div><h2>${esc(q.q)}</h2>`;
+    if(q.code)h+=`<pre>${esc(q.code)}</pre>`;
+    if(q.options)h+='<div class="opts">'+R.order[q.id].map((o,i)=>`<button class="opt ${done?(o===0?'right':o===R.picked?'wrong':''):''}" data-o="${o}" ${done?'disabled':''}><b>${i+1}</b><span>${esc(q.options[o])}</span></button>`).join('')+'</div>';
+    else h+=`<form id="form"><input id="typed" aria-label="Your answer" placeholder="Type your answer" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(R.typed)}" ${done?'disabled':''}>${done?'':'<button class="go">Bid</button><button class="plain" type="button" id="skip">I don\'t know</button>'}</form>`;
+    if(done)h+=`<div class="why ${last?'':'no'}" role="status"><strong>${last?'Right!':'Not this time.'}${q.answers?' The answer is '+esc(q.answers[0]):''}</strong><p>${esc(q.why)}</p></div><div class="foot"><button class="go" id="next">${R.at+1<R.ids.length?'Next lot':'See how you did'}</button></div>`;
+    $('card').innerHTML=h;
+    $('card').querySelectorAll('.opt').forEach(b=>b.onclick=()=>answer(+b.dataset.o===0,+b.dataset.o));
+    if($('form')){$('form').onsubmit=e=>{e.preventDefault();if(!done&&R.typed.trim())answer(q.answers.some(a=>norm(a)===norm(R.typed)))};$('typed').oninput=e=>R.typed=e.target.value}
+    if($('skip'))$('skip').onclick=()=>answer(false);
+    if($('next'))$('next').onclick=next;
+  }
+  drawTopics();
+}
+function drawEnd(won){
+  const miss=R.ids.filter((_,i)=>!R.results[i]).map(id=>byId[id]);
+  $('say').textContent=won===R.ids.length?'A clean sweep!':'That closes the auction.';
+  $('card').innerHTML=`<div class="meta"><span>Round over</span></div><h2>You won ${won} of ${R.ids.length} lots</h2><div class="score">${Math.round(won/R.ids.length*100)}%</div>`+(miss.length?`<p style="margin:0 0 8px">Worth another look:</p><ul class="missed">${miss.map(q=>`<li>${esc(q.q)}<span>${esc(q.answers?q.answers[0]:q.options[0])}</span></li>`).join('')}</ul>`:'<p>Nothing missed. Try a topic you haven\'t learned yet.</p>')+`<div class="foot"><button class="go" id="again">Play again</button>${miss.length?'<button class="plain" id="redo">Practice what I missed</button>':''}</div>`;
+  $('again').onclick=()=>newRound();if($('redo'))$('redo').onclick=()=>newRound(true);
+}
+function drawTopics(){
+  $('topics').innerHTML=window.TOPICS.map((t,i)=>{const a=Q.filter(q=>q.topic===t),n=a.filter(learned).length;return`<button class="topic" id="t${i}" aria-pressed="${save.topics.includes(t)}"><span>${esc(t)}<em>${n} of ${a.length}</em></span><i><u style="width:${n/a.length*100}%"></u></i></button>`}).join('');
+  window.TOPICS.forEach((t,i)=>$('t'+i).onclick=()=>{save.topics=save.topics.includes(t)?save.topics.filter(x=>x!==t):[...save.topics,t];keep();drawTopics();$('t'+i).focus()});
+  const m=Q.filter(missed).length;$('weak').textContent=m?`Practice ${m} missed`:'Nothing missed yet';$('weak').disabled=!m;
+}
+$('upd').textContent=`${Q.length} questions. ${window.UPDATED}`;
+$('start').onclick=()=>{newRound();scrollTo({top:0})};$('weak').onclick=()=>{newRound(true);scrollTo({top:0})};
+$('reset').onclick=()=>{if(!resetSure){resetSure=true;$('reset').textContent='Click again to erase it';setTimeout(()=>{resetSure=false;$('reset').textContent='Reset progress'},4000);return}save={stats:{},gold:0,streak:0,topics:save.topics};keep();resetSure=false;$('reset').textContent='Reset progress';newRound()};
+addEventListener('keydown',e=>{if(!R||/INPUT|TEXTAREA/.test(e.target.tagName)||e.ctrlKey||e.metaKey||e.altKey)return;const b=$('card').querySelectorAll('.opt:enabled')[+e.key-1];if(b){e.preventDefault();b.click()}});
+const hot=window.claude?.hot;hot?.snapshot(()=>({R}));
+const boot=d=>{const r=d?.R;if(r&&r.ids?.every(id=>byId[id]&&(!byId[id].options||r.order[id]?.length===byId[id].options.length))){R=r;say('start');draw()}else newRound()};
+hot?.ready?hot.ready(boot):boot(hot?.data);
+}
+</script></body></html>

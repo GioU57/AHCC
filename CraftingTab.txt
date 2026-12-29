@@ -1,5 +1,5 @@
--- Crafting Tab & Profession Code (moved from AuctionHouseCostCalculator.lua)
--- Note: Expects shared helpers from AuctionHouseCostCalculator.lua when re-integrated:
+-- Crafting Tab & Profession Code (moved from CraftBasket.lua)
+-- Note: Expects shared helpers from CraftBasket.lua when re-integrated:
 --   addonName, ns, EnsureSettings(), FormatCopper(), AHCC, mainFrame, calcPanel,
 --   parsedItems, RefreshItemList(), RebuildBuyQueue(), UpdateBuyQueueStatus(),
 --   SetCsvHidden(), UpdateDbStatus(), FindItemIDByName(), statusText

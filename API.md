@@ -50,15 +50,29 @@ Anything you do *to* a frame, button, text box or string uses a colon.
 | Function | What it does | Gives back |
 |---|---|---|
 | `findItem(itemID)` | Looks for an item in the current list | Its position, or `nil` |
+| `nameMatches(name, typed)` | Checks that every typed word is somewhere in the name, in any order | `true` or `false` |
+| `rememberName(itemID)` | Stores an item's name in `CraftBasketDB.names` under its ID, if the game has loaded the name | nothing |
+| `rememberPrice(itemID, count, buyout)` | Works out the price for one, and stores it in `CraftBasketDB.prices` if it's the first or the lowest so far | nothing |
+| `readGroup(first, total)` | Reads up to 1,000 listings from a scan, starting at `first`. Then it reads the next group a moment later, or finishes | nothing |
+| `finishScan()` | Counts the items that got a price, prints it and refreshes the list | nothing |
+| `itemCost(item)` | Works out what one row costs: the price for one, times how many you need | The cost in copper, or `nil` if there's no price |
+| `listTotal()` | Adds up what the whole list costs | Two answers: the total, and how many items have no price |
+| `showAge()` | Shows how long ago your last scan was, at the top right of the window | nothing |
+| `nextToBuy()` | Looks for the first item on your list that you haven't skipped | The item, or `nil` at the end of the list |
+| `skipItem(reason)` | Prints why, remembers to pass over this item, cancels its purchase and calls `stopBuying` | nothing |
+| `stopBuying()` | Forgets which item you're buying, closes the popup and makes Buy Next work again | nothing |
+| `findMatches(typed)` | Collects the remembered names that match the typed text | A list of `{itemID, name}`, empty if nothing is typed |
+| `createMatchRow(index)` | Builds one clickable dropdown row, once. Clicking it adds the item and clears the search box | The row |
+| `showMatches()` | Shows up to 5 matches for the search box in the dropdown, or hides it if there are none | nothing |
 | `addItem(itemID, [qty])` | Adds an item, or raises its quantity if it's already there. `qty` is 1 if left out | nothing |
 | `removeItem(itemID)` | Takes an item off the list | nothing |
 | `setQty(itemID, qty)` | Sets an item's quantity, never below 1 | nothing |
 | `copyList(list)` | Makes a separate copy of a list | The new list |
 | `saveList(name)` | Stores a copy of the current list under a name | nothing |
-| `loadList(name)` | Loads a saved list into the current one *(the Add mode is in progress)* | nothing |
+| `loadList(name)` | Loads a saved list into the current one: swaps it in Replace mode, or adds the items to it in Add mode | nothing |
 | `deleteList(name)` | Removes a saved list | nothing |
 | `createRow(index)` | Builds one empty row, once | The row |
-| `refreshList()` | Fills the rows in from the saved list and hides extra rows | nothing |
+| `refreshList()` | Fills the rows in from the saved list, hides extra rows and shows the total | nothing |
 | `getSavedNames()` | Collects the names of the saved lists in alphabetical order | A numbered list of names |
 | `createSavedRow(index)` | Builds one empty saved list row, once | The row |
 | `refreshSavedLists()` | Fills in the saved list rows and hides extra ones | nothing |
@@ -74,7 +88,7 @@ Anything you do *to* a frame, button, text box or string uses a colon.
 
 `addItem`, `removeItem` and `setQty` all call `refreshList` at the end, so the window updates by itself. `saveList` and `deleteList` do the same with `refreshSavedLists`.
 
-**What's stored on each row:** `row.name`, `row.qty`, `row.down`, `row.up`, `row.remove` and `row.itemID`.
+**What's stored on each row:** `row.name`, `row.qty`, `row.down`, `row.up`, `row.cost`, `row.remove` and `row.itemID`.
 
 ---
 
@@ -141,6 +155,19 @@ name = name or "Unknown"
 
 **In the project:** `qty = qty or 1` in `addItem`, reusing or making a row in `refreshList`, and showing the ID when a name isn't loaded.
 
+### `or`: either one is enough
+Lua stops at the first "yes", so the check for `nil` goes first.
+
+```lua
+if best == nil or score > best then
+    best = score
+end
+```
+
+The other way around, Lua would compare `nil` with a number before it got to the `nil` check, and that's an error.
+
+**In the project:** storing a price in `rememberPrice`, either because it's the first one or because it's lower.
+
 ### Counting loop
 `for i = first, last, [step] do`. Includes `last`. Doesn't run at all if `first` is already past `last`.
 
@@ -150,7 +177,32 @@ for i = 1, 3 do
 end
 ```
 
-**In the project:** hiding leftover rows in `refreshList`.
+**In the project:** hiding leftover rows in `refreshList`, and reading the scan's listings. Those are numbered from 0, so that loop goes from `0` to `total - 1`.
+
+### `_`: skip answers you don't need
+Some functions give back several answers, always in the same order. To reach a later one, you need a name for every answer before it. `_` is the usual name for one you won't use.
+
+```lua
+local _, _, price = getNameSizeAndPrice()
+```
+
+**In the project:** reading a listing, where only 3 of the 18 answers are needed.
+
+### A function can give back more than one answer
+Put a comma between them, on both sides. They're matched by **order**, not by name.
+
+```lua
+local function countPets()
+    local cats, dogs = 2, 1
+    return cats, dogs
+end
+
+local first, second = countPets()   -- 2 and 1
+```
+
+After that they're two normal variables, and you use whichever one you want by its name. If you put `countPets()` straight inside another function's `()`, **both** answers go in.
+
+**In the project:** `listTotal` gives back the total and how many items have no price.
 
 ### `tonumber(value) → number or nil`
 Turns text into a number. Gives `nil` if it isn't one.
@@ -171,6 +223,52 @@ math.max(1, 20)   -- 20
 ```
 
 **In the project:** keeping quantities at 1 or more in `setQty`, and keeping the list's height above 0.
+
+### `math.min(a, b, ...) → number`
+Gives back the smallest. Handy for a highest allowed value.
+
+```lua
+math.min(100, 60)    -- 60
+math.min(100, 250)   -- 100
+```
+
+The order of the numbers doesn't matter in `math.max` or `math.min`.
+
+**In the project:** using 5 dropdown rows at most, and stopping a group at the very last listing.
+
+### `math.floor(number) → number`
+Rounds down to a whole number.
+
+```lua
+math.floor(83.9)   -- 83
+```
+
+**In the project:** the price for one in `rememberPrice`, because there's nothing smaller than 1 copper.
+
+### `math.ceil(number) → number`
+Rounds up to a whole number.
+
+```lua
+math.ceil(4.1)   -- 5
+```
+
+**In the project:** the minutes left until your next scan. Rounded down, the last minute would show as 0.
+
+### A function can call itself
+It needs a check that makes it stop, or it never ends.
+
+```lua
+local function countDown(number)
+    print(number)
+    if number > 0 then
+        countDown(number - 1)
+    end
+end
+
+countDown(3)   -- 3, 2, 1, 0
+```
+
+**In the project:** `readGroup` calls itself for the next group, until it has read the last listing.
 
 ### `print(...)`
 Writes to chat. Puts a space between things separated by commas.
@@ -265,7 +363,7 @@ ages[who] = nil      -- removes it
 
 `table.remove` doesn't work on named keys. Set them to `nil` instead.
 
-**In the project:** `rows[index]`, and `AHCCDB.savedLists`.
+**In the project:** `rows[index]`, and `CraftBasketDB.savedLists`.
 
 ### `=` doesn't copy a table
 
@@ -281,6 +379,18 @@ print(a.age)   -- 9, because a and b are the same table
 ---
 
 ## 5. Text
+
+### `text .. text`: joining
+Two dots join two texts into one. Numbers can be joined on too. It doesn't add spaces, so put those inside the quotes.
+
+```lua
+local line = "Level " .. 5     -- "Level 5"
+line = line .. " mage"         -- "Level 5 mage"
+```
+
+JavaScript uses `+` and `+=` for this. In Lua, `+` is only for numbers, and there's no `+=`.
+
+**In the project:** the total at the bottom of the window, and how old your prices are.
 
 ### `text:match(pattern) → each part in ( )`
 Finds the **first** match. Gives `nil` if there isn't one.
@@ -300,12 +410,26 @@ end
 
 **In the project:** the CSV import uses `gmatch` to get each line, then `match` to get the price and name from it.
 
+### `text:lower() → text in small letters`
+Gives back a new text and leaves the old one alone, so store the answer: `name = name:lower()`.
+
+### `text:find(word, start, plain) → position, or nil`
+Looks for a word inside a text. `1` starts at the first letter. `true` means plain text, so symbols like `-` aren't treated as a pattern.
+
+```lua
+print(("red apple"):find("app", 1, true))   -- 5  7
+print(("red apple"):find("pear", 1, true))  -- nil
+```
+
+**In the project:** `nameMatches` uses both.
+
 ### Pattern symbols
 
 | Symbol | Means |
 |---|---|
 | `%d` | a digit |
 | `%a` | a letter |
+| `%S` | anything except a space, so `%S+` is one word |
 | `.` | any character |
 | `+` | one or more |
 | `-` | as few as possible |
@@ -396,7 +520,8 @@ The spots are `TOPLEFT`, `TOP`, `TOPRIGHT`, `LEFT`, `CENTER`, `RIGHT`, `BOTTOMLE
 |---|---|---|
 | `frame:Show()` | Shows it | Panels, rows, the X |
 | `frame:Hide()` | Hides it, and everything inside it | Panels, leftover rows, the X |
-| `frame:IsShown() → true/false` | Is it set to show? | The CSV button, `saveAndNext`, `/ahcc` |
+| `frame:SetShown(true/false)` | Shows it for `true`, hides it for `false`. A check can go straight in: `box:SetShown(count > 0)` | The dropdown |
+| `frame:IsShown() → true/false` | Is it set to show? | The CSV button, `saveAndNext`, `/cbasket` |
 | `frame:IsMouseOver() → true/false` | Is the mouse on it? | `updateRemove` |
 
 ```lua
@@ -415,6 +540,8 @@ end
 |---|---|---|
 | `thing:SetText(text)` | Changes the text on a label, button or text box | Everywhere |
 | `thing:GetText() → text` | Reads the text | Add Item and Import |
+| `button:SetHighlightTexture(picture)` | The picture a button shows while the mouse is over it. You set it once, with no event | Dropdown rows |
+| `button:SetEnabled(true/false)` | `false` turns the button grey, and clicks do nothing | Buy Next, while it's busy |
 
 ---
 
@@ -497,17 +624,113 @@ button:HookScript("OnLeave", sayHi)
 | `"OnEnter"` | The **mouse** moves onto it | Rows |
 | `"OnLeave"` | The mouse moves off it | Rows and everything in them |
 | `"OnMouseDown"` | The mouse is pressed on it | Clicking the paste area |
-| `"OnEnterPressed"` | The **Enter key**, in a text box | `row.qty` |
+| `"OnEnterPressed"` | The **Enter key**, in a text box | `row.qty`, `textEntryBox` |
 | `"OnTabPressed"` | The Tab key, in a text box | `row.qty` |
 | `"OnEscapePressed"` | The Escape key, in a text box | `row.qty`, `pasteBox` |
+| `"OnTextChanged"` | The text in a box changes, by typing or by `SetText` | `textEntryBox` |
 | `"OnReceiveDrag"` | Something is dropped on it | `textEntryBox` |
 | `"OnShow"` / `"OnHide"` | It appears or disappears | Following the Auction House |
 | `"OnDragStart"` / `"OnDragStop"` | Dragging starts or stops | Moving the window |
+
+### `frame:RegisterEvent("EVENT_NAME")`
+Signs a frame up for news from the game. When it happens, the frame's `OnEvent` function runs. One `OnEvent` covers every event the frame signed up for, and `event` says which one it was.
+
+```lua
+local goldWatcher = CreateFrame("Frame")
+goldWatcher:RegisterEvent("PLAYER_MONEY")
+goldWatcher:SetScript("OnEvent", function(self, event)
+    print("Your gold changed")
+end)
+```
+
+`frame:UnregisterEvent("EVENT_NAME")` stops listening. `scanWatcher` does this after the first answer, because the game sends that event more than once.
+
+**In the project:**
+
+| Event | Heard by | When it happens |
+|---|---|---|
+| `AUCTION_HOUSE_BROWSE_RESULTS_UPDATED` | `browseWatcher` | A new search came back |
+| `AUCTION_HOUSE_BROWSE_RESULTS_ADDED` | `browseWatcher` | More results loaded as you scrolled |
+| `REPLICATE_ITEM_LIST_UPDATE` | `scanWatcher` | The listings from a full scan arrived |
+| `COMMODITY_PRICE_UPDATED` | `buyWatcher` | The final price came in. Brings the price for one and the price for all |
+| `COMMODITY_PRICE_UNAVAILABLE` | `buyWatcher` | There aren't enough for sale |
+| `COMMODITY_PURCHASE_SUCCEEDED` | `buyWatcher` | You bought it |
+| `COMMODITY_PURCHASE_FAILED` | `buyWatcher` | You didn't get it |
+
+Each frame has its own `OnEvent`, so the watchers don't replace each other's.
+
+### Values that come with an event
+Some events bring extra values. They arrive after `event`, in a fixed order, and you pick the names. Check `event` first, because the other events on that frame don't bring the same values.
+
+```lua
+local dog = CreateFrame("Frame")
+dog:RegisterEvent("DOG_HUNGRY")   -- made-up events
+dog:RegisterEvent("DOG_ASLEEP")
+dog:SetScript("OnEvent", function(self, event, dogName, food)
+    if event == "DOG_HUNGRY" then
+        print(dogName, "wants", food)
+    end
+end)
+```
+
+**In the project:** `buyWatcher` gets the price for one and the price for all of them from `COMMODITY_PRICE_UPDATED`.
 
 ### `frame:EnableMouse(true/false)`
 Lets a plain frame notice the mouse. Buttons and text boxes already do.
 
 **In the project:** rows, the paste area and the window.
+
+### Asking "are you sure?"
+There are two halves. First, describe the popup once by adding an entry to the game's `StaticPopupDialogs` table:
+
+```lua
+StaticPopupDialogs["MYADDON_SELL"] = {
+    text = "Do you want to sell %s?",
+    button1 = "Yes",
+    button2 = "No",
+    timeout = 0,
+    hideOnEscape = true,
+    OnAccept = function(self, data)
+        print("Sold", data)
+    end
+}
+```
+
+You make up the entry's name. The names inside it must match exactly, capitals included: `onAccept` would be ignored.
+
+| Name | What it does |
+|---|---|
+| `OnAccept` | The function for Yes |
+| `OnCancel` | The function for No. It also runs when you press Escape |
+| `hideOnEscape = true` | Lets Escape close the popup |
+| `timeout = 0` | The popup never closes by itself |
+| `noCancelOnReuse = true` | Showing the popup again while it's open doesn't count as a No |
+
+### `StaticPopup_Show(which, [text1], [text2], [data])`
+Then show it. `text1` and `text2` fill in the first and second `%s`, and `data` is handed to `OnAccept`.
+
+```lua
+StaticPopup_Show("MYADDON_SELL", "Copper Ore", nil, "Copper Ore")
+```
+
+**It doesn't wait for an answer.** Code after it runs right away, so anything that needs a Yes goes in `OnAccept`.
+
+With two `%s` in the text, each one gets its own value, in order. For `"Feed %s to %s?"`:
+
+```lua
+StaticPopup_Show("MYADDON_FEED", "a bone", "Rex")   -- Feed a bone to Rex?
+```
+
+`StaticPopup_Hide(which)` closes a popup without running `OnCancel`.
+
+**In the project:**
+
+| Popup | Asks when |
+|---|---|
+| `CRAFTBASKET_DELETE_LIST` | Always, before deleting a saved list |
+| `CRAFTBASKET_REPLACE_LIST` | You load a list in Replace mode |
+| `CRAFTBASKET_OVERWRITE_LIST` | You save under a name that's already used |
+| `CRAFTBASKET_BUY_ITEM` | The final price came in and you have enough gold |
 
 ---
 
@@ -558,7 +781,20 @@ print(C_CurrencyInfo.GetCoinTextureString(12345))   -- 1 gold, 23 silver, 45 cop
 
 Do the math in copper, and only use this when you show it.
 
-**In the project:** the CSV import's price message. Later, each row's cost and the total.
+It can also take a second number, the size of the coins. Normally you leave that out.
+
+**In the project:** the CSV import's price message, each row's cost and the total.
+
+### `GetMoney() → copper`
+How much money your character has, in copper.
+
+```lua
+if GetMoney() >= 10000 then
+    print("You have at least 1 gold")
+end
+```
+
+**In the project:** `buyWatcher` checks it before asking if you want to buy.
 
 ### `GetCursorInfo() → kind, ...`
 What's being **dragged**, not where the mouse is. For an item, it gives `"item"`, then its ID, then its link.
@@ -587,6 +823,105 @@ end)
 
 **In the project:** watching `ChatFrameUtil.InsertLink`, so shift-clicking an item puts its link in the text box.
 
+### `AuctionHouseFrame.CommoditiesBuyFrame`
+
+The Auction House's buy page for materials. It's a frame stored inside another frame, so you reach it with a dot, like `CraftBasketDB.list`. Gear uses a different page.
+
+| Function | What it does |
+|---|---|
+| `buyPage:IsShown() → true/false` | Is the page open? |
+| `buyPage:GetItemID() → itemID` | Which item is it showing? |
+
+```lua
+local window = AuctionHouseFrame.CommoditiesBuyFrame
+if window and window:IsShown() then
+    print(window:GetItemID())
+end
+```
+
+**In the project:** the Add Viewed Item button.
+
+### `AuctionHouseFrame.SearchBar`
+The Auction House's own search bar.
+
+| Function | What it does |
+|---|---|
+| `searchBar:SetSearchText(text)` | Fills in its text |
+| `searchBar:StartSearch()` | Does the same as clicking its Search button. It searches for whatever text is in the bar, so fill that in first |
+
+**In the project:** pressing Enter in `textEntryBox`. The results then reach `browseWatcher`, which remembers their names for the dropdown.
+
+### `C_AuctionHouse.GetBrowseResults() → list of results`
+The search results the Auction House has loaded so far. Each result has:
+
+| Field | What it is |
+|---|---|
+| `result.itemKey.itemID` | Which item it is |
+| `result.minPrice` | The lowest price, in copper |
+| `result.totalQuantity` | How many are for sale |
+
+**In the project:** `browseWatcher` remembers the name of each one.
+
+### `C_AuctionHouse.ReplicateItems()`
+Asks the Auction House for every listing at once. It gives nothing back itself. When the listings arrive, the game sends `REPLICATE_ITEM_LIST_UPDATE`.
+
+The game only allows this once every 15 minutes, and it doesn't tell you when you're too early.
+
+**In the project:** the Scan AH button. It checks how long ago your last scan was first, and tells you if you still have to wait.
+
+### `C_AuctionHouse.GetNumReplicateItems() → number`
+How many listings that scan brought back.
+
+**In the project:** the Scan AH button asks, and `scanWatcher` prints how many arrived.
+
+### `C_AuctionHouse.GetReplicateItemInfo(index) → 18 answers`
+Tells you about one listing from the scan. The first listing is number 0, so the last one is `GetNumReplicateItems() - 1`. The addon uses these answers:
+
+| Answer | What it is |
+|---|---|
+| 3rd | How many are in the listing |
+| 10th | The buyout for all of them, in copper. 0 means you can only bid |
+| 17th | The item ID |
+
+**In the project:** `readGroup` reads each listing once and hands it to `rememberPrice`.
+
+### Buying stackable items
+Materials are bought in two steps, and the game only holds one purchase at a time.
+
+| Function | What it does |
+|---|---|
+| `C_AuctionHouse.StartCommoditiesPurchase(itemID, qty)` | Asks for the final price. It spends nothing, but it only works from a click |
+| `C_AuctionHouse.ConfirmCommoditiesPurchase(itemID, qty)` | Buys them. **This spends your gold** |
+| `C_AuctionHouse.CancelCommoditiesPurchase()` | Drops the purchase you started |
+
+None of them give anything back. The answers arrive as the `COMMODITY_...` events in section 12.
+
+**In the project:** Buy Next starts, Yes in the popup confirms, and `skipItem` cancels. If no price arrives within 10 seconds, the item is skipped. The game may show "Internal auction error" when you cancel, which is harmless.
+
+### `C_Timer.After(seconds, yourFunction)`
+Runs your function once, after that many seconds. With 0, it runs as soon as the game has drawn its next picture. The code below it doesn't wait.
+
+```lua
+C_Timer.After(2, function()
+    print("Two seconds later")
+end)
+```
+
+**In the project:** the game can't draw while your code is running, so reading every listing in one go would freeze it. `readGroup` lets it draw after every 1,000 listings.
+
+### `GetServerTime() → seconds`
+The time right now, as one number that goes up by 1 every second. The number itself doesn't say much, but the difference between two of them tells you how long something took.
+
+```lua
+local started = GetServerTime()
+
+C_Timer.After(30, function()
+    print("Seconds since then:", GetServerTime() - started)   -- about 30
+end)
+```
+
+**In the project:** `CraftBasketDB.scanTime` stores when your last scan came in. The seconds you still have to wait are that time, plus 15 minutes, minus the time now. Below 0 means the wait is over. `showAge` does the time now minus that time, which is how old your prices are.
+
 ### `EventUtil.ContinueOnAddOnLoaded("AddonName", yourFunction)`
 Runs your function once that addon has loaded, or right away if it already has.
 
@@ -599,14 +934,14 @@ A list of window **names** that close when you press Escape. The window needs a 
 table.insert(UISpecialFrames, "MyWindowName")
 ```
 
-**In the project:** `"AHCCMainFrame"`.
+**In the project:** `"CraftBasketFrame"`.
 
 ---
 
 ## 16. Saved data and slash commands
 
 ### Saved data
-`## SavedVariables: AHCCDB` in the `.toc` file tells the game to keep `AHCCDB` between sessions. It's written to disk when you log out or `/reload`.
+`## SavedVariables: CraftBasketDB` in the `.toc` file tells the game to keep `CraftBasketDB` between sessions. It's written to disk when you log out or `/reload`.
 
 Always check before making a default, or you'd erase what was saved:
 
@@ -616,13 +951,15 @@ if not MyDB then
 end
 ```
 
-**What's in `AHCCDB`:**
+**What's in `CraftBasketDB`:**
 
 | Part | Holds |
 |---|---|
-| `AHCCDB.list` | The current list. Each item has `itemID` and `qty` |
-| `AHCCDB.savedLists` | Saved lists, stored by name |
-| `AHCCDB.names` | Meant for item names. Not used yet |
+| `CraftBasketDB.list` | The current list. Each item has `itemID` and `qty` |
+| `CraftBasketDB.savedLists` | Saved lists, stored by name |
+| `CraftBasketDB.names` | Names of items the addon has seen, stored by item ID. The dropdown searches these |
+| `CraftBasketDB.prices` | The lowest price for one of each item, in copper, stored by item ID |
+| `CraftBasketDB.scanTime` | When your last scan came in, in seconds. 0 if you haven't scanned yet |
 
 ### Slash commands
 A numbered global for what you type, and a function with the matching name.
@@ -634,15 +971,16 @@ SlashCmdList["HELLO"] = function(text)
 end
 ```
 
-**In the project:** `/ahcc`.
+**In the project:** `/cbasket`.
 
 ### Handy chat commands for testing
 
 | Command | What it does |
 |---|---|
 | `/reload` | Loads your latest code |
-| `/dump AHCCDB.list` | Shows what's in a table |
+| `/dump CraftBasketDB.list` | Shows what's in a table |
 | `/run print("hi")` | Runs a line of Lua. It can't see `local` variables |
+| `/console scriptErrors 1` | Shows a window whenever your code has an error. `0` turns it off again |
 
 ---
 
@@ -652,14 +990,7 @@ Not in the addon yet.
 
 | Function | For | Step |
 |---|---|---|
-| `StaticPopup_Show(name)` | An "Are you sure?" popup | 5b, saved lists |
-| `C_AuctionHouse.ReplicateItems()` | Asking for the whole Auction House | 6, prices |
-| `C_AuctionHouse.GetReplicateItemInfo(index)` | Reading one listing from that scan | 6, prices |
-| `C_AuctionHouse.StartCommoditiesPurchase(itemID, qty)` | Asking for the final price of stackable items | 8, buying |
-| `C_AuctionHouse.ConfirmCommoditiesPurchase(itemID, qty)` | Buying them | 8, buying |
-| `C_AuctionHouse.CancelCommoditiesPurchase()` | Backing out | 8, buying |
-| `C_AuctionHouse.PlaceBid(auctionID, amount)` | Buying a single item, such as gear | 8, buying |
-| `frame:RegisterEvent("EVENT_NAME")` | Hearing back from the game after asking it something | 6 and 8 |
+| `C_AuctionHouse.PlaceBid(auctionID, amount)` | Buying a single item, such as gear | 8b, buying gear |
 | `C_TradeSkillUI.GetAllRecipeIDs()` | Listing the open profession's recipes | Professions tab |
 | `C_TradeSkillUI.GetRecipeSchematic(recipeID, false)` | What a recipe makes and needs | Professions tab |
 
@@ -672,10 +1003,37 @@ Not in the addon yet.
 | `text.gmatch(...)` | `text` isn't passed in, so it errors | Use a colon: `text:gmatch(...)` |
 | `SetScript("OnClick", doThing())` | Runs it now, not on the click | Leave off the `()` |
 | `row.qty - 1` | `row.qty` is a box, not a number | `row.qty:GetNumber() - 1` |
-| `saved = AHCCDB.list` | Both names are the same list | Copy it with `copyList` |
+| `saved = CraftBasketDB.list` | Both names are the same list | Copy it with `copyList` |
 | `{item.itemID, item.qty}` | Stored as 1 and 2, with no names | Name them: `{itemID = ..., qty = ...}` |
 | `savedLists.name` | Looks for a key called "name" | `savedLists[name]` |
+| `itemID = price` to store an item's price | Changes `itemID` itself, and nothing is stored | Put it in a table: `prices[itemID] = price` |
+| `if old > new or old == nil` | Compares `nil` with a number before checking for it, so it errors | Check for `nil` first |
 | `SetScript` on the game's own frames | Wipes out what they already did | Use `HookScript` |
 | Adding to a list while looping through it | The loop may never end, and the game freezes | Add to a different table |
 | `GetCursorInfo()` to check for hovering | It only knows about dragging | `frame:IsMouseOver()` |
+| `name:ToLower()` | That's not Lua's name for it, so it errors | `name:lower()` |
+| `list = {getList()}` | A list inside a list | `list = getList()` |
+| Giving back text where a list is expected | `ipairs` errors, because it needs a list | `return {}` |
+| `math.max` to stop a number going too high | It keeps the bigger one, so there's no limit | `math.min` |
+| `SetFrameStrata(true)` to show a frame | That picks its layer, not whether it shows | `SetShown(true)` |
+| `GetCursorInfo()` to get the item on a page | It only knows what the cursor is holding | Ask the page: `buyPage:GetItemID()` |
+| `StaticPopupDialogs = {...}` | Replaces every popup in the game | Add one entry: `StaticPopupDialogs["NAME"] = {...}` |
+| Doing the action after `StaticPopup_Show` | It happens before you answer | Put it in `OnAccept` |
+| An `if` around `SetScript` | It's checked once, not on each click | Put the `if` inside the function |
 | `"mouseenter"` | That's JavaScript's name, so it errors | `"OnEnter"` |
+| `C_AuctionHouse:GetBrowseResults()` | The colon passes `C_AuctionHouse` along as an extra first value | Use a dot. A colon is for frames and text |
+| `SendBrowseQuery` to get every price | It's a search, so its results come a page at a time | `C_AuctionHouse.ReplicateItems()` |
+| `UnregisterEvent("OnEvent")` | That's the script's name, so it keeps listening | Use the event's name: `UnregisterEvent("PLAYER_MONEY")` |
+| `pairs` to go through a scan's listings | They aren't in a table, so there's nothing to go through | Count from `0` to `total - 1` |
+| `for number = ...` with `index` inside the loop | `index` doesn't exist, so it's `nil` | Use the same name in both places |
+| `last == total` to spot the last listing | They're numbered from 0, so the last one is `total - 1` and this is never true | `last == total - 1` |
+| `readGroup(first, total)` for the next group | `first` hasn't changed, so it reads the same group forever | `readGroup(last + 1, total)` |
+| `CraftBasketDB.scanTime[index] = ...` | `[ ]` only works on a table, and this is a number, so it errors | `CraftBasketDB.scanTime = ...` |
+| Working out a wait without the time now | The answer never changes, so you'd wait forever | End with `- GetServerTime()` |
+| `GetCoinTextureString(listTotal())` | Both answers go in, and the second one sets the size of the coins | Catch them first, then pass one by its name |
+| `CraftBasketDB.list.cost` | The list only holds items, so there's nothing called `cost` and it's `nil` | Use the total that `listTotal()` gives back |
+| `"5g" .. "Missing: 1"` | `5gMissing: 1`, because `..` adds no space | Put the space inside the quotes: `" Missing: 1"` |
+| `local a, b = event()` | `event` is only the event's name as text, so it errors | Name the values after `event` in the function's `()` |
+| `GetMoney > price` | Compares the function itself with a number, so it errors | Run it: `GetMoney() > price` |
+| `StaticPopup_Show("", "Feed Rex?")` | There's no popup with that name, so nothing opens | Pass the popup's name first, then only what goes in each `%s` |
+| `OnDecline` in a popup | The game doesn't know that name, so No does nothing and there's no error | `OnCancel` |

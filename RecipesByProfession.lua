@@ -1,4 +1,4 @@
--- Combined Recipe Database for AuctionHouseCostCalculator
+-- Combined Recipe Database for CraftBasket
 -- Generated from WoW Recipes and Patterns List (Columns A-I)
 -- Skill-cap books removed; all 9 professions contain craftable recipes only.
 
