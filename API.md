@@ -56,12 +56,16 @@ Anything you do *to* a frame, button, text box or string uses a colon.
 | `rememberPrice(itemID, count, buyout)` | Works out the price for one, and stores it in `CraftBasketDB.prices` if it's the first or the lowest so far | nothing |
 | `readGroup(first, total)` | Reads up to 1,000 listings from a scan, starting at `first`. Then it reads the next group a moment later, or finishes | nothing |
 | `finishScan()` | Counts the items that got a price, prints it and refreshes the list | nothing |
-| `getPrice(itemID)` | Finds the price for one: Auctionator's if the player has that addon, or else the one in `CraftBasketDB.prices` | The price in copper, or `nil` |
+| `getPrice(itemID)` | Finds the price for one: from Check Prices first, then Auctionator, then `CraftBasketDB.prices` | The price in copper, or `nil` |
+| `sendCheck()` | Asks the Auction House for the prices of only the items on your list | nothing |
+| `finishCheck()` | Stores what Check Prices found and refreshes the list | nothing |
 | `itemCost(item)` | Works out what one row costs: the price for one, times how many you need | The cost in copper, or `nil` if there's no price |
 | `listTotal()` | Adds up what the whole list costs | Two answers: the total, and how many items have no price |
 | `showAge()` | Shows where the prices come from or how old they are, at the top right of the window | nothing |
 | `nextToBuy()` | Looks for the first item on your list that you haven't skipped | The item, or `nil` at the end of the list |
-| `skipItem(reason)` | Prints why, remembers to pass over this item, cancels its purchase and calls `stopBuying` | nothing |
+| `skipItem(reason)` | Prints why, remembers to pass over this item, cancels its purchase if the price hasn't come in yet, and calls `stopBuying` | nothing |
+| `findForSale()` | Asks how many of an item are for sale, when there weren't enough | nothing |
+| `readForSale()` | Counts those listings, so the next click on Buy Next buys what's there | nothing |
 | `stopBuying()` | Forgets which item you're buying, closes the popup and makes Buy Next work again | nothing |
 | `findMatches(typed)` | Collects the remembered names that match the typed text | A list of `{itemID, name}`, empty if nothing is typed |
 | `createMatchRow(index)` | Builds one clickable dropdown row, once. Clicking it adds the item and clears the search box | The row |
@@ -902,7 +906,23 @@ Materials are bought in two steps, and the game only holds one purchase at a tim
 
 None of them give anything back. The answers arrive as the `COMMODITY_...` events in section 12.
 
-**In the project:** Buy Next starts, Yes in the popup confirms, and `skipItem` cancels. If no price arrives within 10 seconds, the item is skipped. Once everything left has been skipped, Buy Next starts from the top of the list again. The game may show "Internal auction error" when you cancel, which is harmless.
+The final price can be a lot higher than your list says. If it's more than one and a half times that, the popup adds a warning.
+
+**In the project:** Buy Next starts, Yes in the popup confirms, and `skipItem` cancels. If no price arrives within 10 seconds, the item is skipped. Once everything left has been skipped, Buy Next starts from the top of the list again. `skipItem` only cancels while the price hasn't come in yet. Cancelling after that can show "Internal auction error", so the offer is left to run out.
+
+### Searching for certain items
+Both want **item keys**, which you make from an ID with `C_AuctionHouse.MakeItemKey(itemID)`, and a table that says how to sort.
+
+| Function | What it does |
+|---|---|
+| `C_AuctionHouse.SearchForItemKeys(keys, sorts)` | Asks for the lowest price of up to 100 items at once. The answer comes as `AUCTION_HOUSE_BROWSE_RESULTS_UPDATED` |
+| `C_AuctionHouse.SendSearchQuery(key, sorts, false)` | Asks for the listings of one item. For materials, the answer comes as `COMMODITY_SEARCH_RESULTS_UPDATED`, with the item's ID |
+| `C_AuctionHouse.GetNumCommoditySearchResults(itemID)` | How many listings came back |
+| `C_AuctionHouse.GetCommoditySearchResultInfo(itemID, index)` | One listing: `quantity`, `unitPrice`, and `numOwnerItems` for the ones that are yours |
+
+On this client, the first answer from `SearchForItemKeys` can be empty, even when the items are for sale. Asking again helps.
+
+**In the project:** Check Prices uses the first one and asks up to 4 times. `findForSale` uses the second one.
 
 ### `C_Timer.After(seconds, yourFunction)`
 Runs your function once, after that many seconds. With 0, it runs as soon as the game has drawn its next picture. The code below it doesn't wait.
@@ -978,6 +998,7 @@ end
 | `CraftBasketDB.names` | Names of items the addon has seen, stored by item ID. The dropdown searches these |
 | `CraftBasketDB.prices` | The lowest price for one of each item, in copper, stored by item ID |
 | `CraftBasketDB.scanTime` | When your last scan came in, in seconds. 0 if you haven't scanned yet |
+| `CraftBasketDB.checkTime` | When Check Prices last found prices, in seconds |
 | `CraftBasketDB.seenSavedHelp` | `true` once you've seen the Saved Lists explanation, so it doesn't show again |
 
 ### Slash commands

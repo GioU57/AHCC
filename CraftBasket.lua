@@ -151,7 +151,7 @@ listLabel:SetText("Shopping List")
 
 local scanButton = CreateFrame("Button", nil, listPanel, "UIPanelButtonTemplate")
 scanButton:SetSize(70, 22)
-scanButton:SetPoint("RIGHT", listPanel, "TOPRIGHT", -74, -12)
+scanButton:SetPoint("RIGHT", listPanel, "TOPRIGHT", -28, -12)
 scanButton:SetText("Scan AH")
 local scanWatcher = CreateFrame("Frame")
 local function finishScan ()
@@ -198,7 +198,7 @@ local scanWait = 15 * 60 -- 15 minutes, in seconds
 local auctionator = Auctionator and Auctionator.API and Auctionator.API.v1
 scanButton:SetScript("OnClick", function (self)
     if auctionator then
-        print("CraftBasket: No need to scan, Auctionator's scans already give you prices. For newer ones, scan with Auctionator")
+        print("CraftBasket: No need to scan, Auctionator's scans already give you prices. For newer ones, click Check Prices")
         return
     end
     local wait = CraftBasketDB.scanTime + scanWait - GetServerTime()
@@ -211,14 +211,98 @@ scanButton:SetScript("OnClick", function (self)
     C_AuctionHouse.ReplicateItems()
 end)
 
+-- Check Prices asks about only the items on your list, so it has no 15 minute limit
+local priceSort = {{sortOrder = Enum.AuctionHouseSortOrder.Price, reverseSort = false}} -- Cheapest first
+local checkedPrices = {} -- What Check Prices found, stored by item ID
+local priceCheck -- The check that's running right now, or nil
+local checkButton = CreateFrame("Button", nil, listPanel, "UIPanelButtonTemplate")
+checkButton:SetSize(94, 22)
+checkButton:SetPoint("RIGHT", scanButton, "LEFT", -4, 0)
+checkButton:SetText("Check Prices")
+local checkWatcher = CreateFrame("Frame")
+local function finishCheck ()
+    checkWatcher:UnregisterAllEvents()
+    local found = 0
+    for itemID, price in pairs(priceCheck.prices) do
+        checkedPrices[itemID] = price
+        CraftBasketDB.prices[itemID] = price
+        found = found + 1
+    end
+    if found > 0 then
+        CraftBasketDB.checkTime = GetServerTime()
+    end
+    print("CraftBasket: Checked your list, items with a price:", found, "of", #priceCheck.keys)
+    priceCheck = nil
+    checkButton:SetEnabled(true)
+    refreshList()
+end
+local function sendCheck ()
+    local thisCheck = priceCheck
+    local try = thisCheck.try + 1
+    thisCheck.try = try
+    thisCheck.answered = false
+    C_AuctionHouse.SearchForItemKeys(thisCheck.keys, priceSort)
+    C_Timer.After(10, function ()
+        if priceCheck == thisCheck and thisCheck.try == try then
+            finishCheck() -- No answer, so stop with what it has
+        end
+    end)
+end
+checkWatcher:SetScript("OnEvent", function (self, event)
+    local found = 0
+    for index, result in ipairs(C_AuctionHouse.GetBrowseResults()) do
+        local itemID = result.itemKey.itemID
+        local old = priceCheck.prices[itemID]
+        if priceCheck.wanted[itemID] and result.minPrice > 0 and (not old or result.minPrice < old) then
+            priceCheck.prices[itemID] = result.minPrice
+        end
+    end
+    for itemID in pairs(priceCheck.prices) do
+        found = found + 1
+    end
+    if found == #priceCheck.keys then
+        finishCheck()
+    elseif not priceCheck.answered then -- The first answers are often empty, so ask up to 4 times
+        priceCheck.answered = true
+        local thisCheck = priceCheck
+        C_Timer.After(1, function ()
+            if priceCheck ~= thisCheck then
+                return
+            elseif thisCheck.try < 4 then
+                sendCheck()
+            else
+                finishCheck()
+            end
+        end)
+    end
+end)
+checkButton:SetScript("OnClick", function (self)
+    local keys, wanted = {}, {}
+    for index, item in ipairs(CraftBasketDB.list) do
+        if index <= 100 then -- The game takes 100 items at a time
+            table.insert(keys, C_AuctionHouse.MakeItemKey(item.itemID))
+            wanted[item.itemID] = true
+        end
+    end
+    if #keys == 0 then
+        print("CraftBasket: Your list is empty")
+        return
+    end
+    priceCheck = {keys = keys, wanted = wanted, prices = {}, try = 0}
+    checkButton:SetEnabled(false)
+    checkWatcher:RegisterEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    checkWatcher:RegisterEvent("AUCTION_HOUSE_BROWSE_RESULTS_ADDED")
+    sendCheck()
+end)
+
 local importCSV = CreateFrame("Button", nil,  listPanel, "UIPanelButtonTemplate" )
-importCSV:SetSize(70, 22)
+importCSV:SetSize(24, 22)
 importCSV:SetPoint("LEFT", scanButton, "RIGHT", 4, 0)
 importCSV:SetText("^")
 
 local addItemButton = CreateFrame("Button", nil, listPanel, "UIPanelButtonTemplate")
 addItemButton:SetSize(70, 22)
-addItemButton:SetPoint("RIGHT", scanButton, "LEFT", -4, 0)
+addItemButton:SetPoint("RIGHT", checkButton, "LEFT", -4, 0)
 addItemButton:SetText("Add Item")
 
 local textEntryBox = CreateFrame("EditBox", nil, listPanel, "InputBoxTemplate")
@@ -427,14 +511,18 @@ totalLabel:SetPoint("RIGHT", listPanel, "BOTTOMRIGHT", -100, 15)
 local ageLabel = mainFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 ageLabel:SetPoint("RIGHT", mainFrame, "TOPRIGHT", -30, -11)
 local function getPrice (itemID)
+    if checkedPrices[itemID] then
+        return checkedPrices[itemID]
+    end
     local price = auctionator and auctionator.GetAuctionPriceByItemID("CraftBasket", itemID)
     return price or CraftBasketDB.prices[itemID]
 end
 local function showAge ()
-    local minutes = math.floor((GetServerTime() - CraftBasketDB.scanTime) / 60)
+    local newest = math.max(CraftBasketDB.scanTime, CraftBasketDB.checkTime or 0)
+    local minutes = math.floor((GetServerTime() - newest) / 60)
     if auctionator then
         ageLabel:SetText("Prices from Auctionator")
-    elseif CraftBasketDB.scanTime == 0 then
+    elseif newest == 0 then
         ageLabel:SetText("No prices yet")
     elseif minutes < 60 then
         ageLabel:SetText("Prices from " .. minutes .. " min ago")
@@ -495,7 +583,8 @@ end
 refreshList()
 if auctionator then
     auctionator.RegisterForDBUpdate("CraftBasket", function ()
-        refreshList() -- Auctionator has new prices
+        checkedPrices = {} -- Auctionator has new prices, so use those
+        refreshList()
     end)
 end
 
@@ -693,6 +782,7 @@ end)
 -- Buying. The game only starts a purchase from a click, so each click buys one item
 local buying -- The item you're buying right now, or nil
 local skipped = {} -- Items Buy Next has passed over, stored by item ID
+local forSale = {} -- How many there are, if that's fewer than you need. Stored by item ID
 local skipItem
 
 local buyButton = CreateFrame("Button", nil, listPanel, "UIPanelButtonTemplate")
@@ -724,7 +814,9 @@ buyButton:SetScript("OnClick", function (self)
         return
     end
     local name = C_Item.GetItemNameByID(item.itemID) or item.itemID
-    local thisBuy = {itemID = item.itemID, qty = item.qty, name = name}
+    local qty = math.min(item.qty, forSale[item.itemID] or item.qty)
+    forSale[item.itemID] = nil
+    local thisBuy = {itemID = item.itemID, qty = qty, name = name}
     buying = thisBuy
     -- This has to come before the button changes, or the game blocks it
     C_AuctionHouse.StartCommoditiesPurchase(thisBuy.itemID, thisBuy.qty)
@@ -739,42 +831,98 @@ buyButton:SetScript("OnClick", function (self)
     end)
 end)
 
+-- There weren't enough, so ask how many there are. The answer goes to readForSale
+local function findForSale ()
+    local thisBuy = buying
+    thisBuy.answered = true
+    thisBuy.looking = true
+    StaticPopup_Hide("CRAFTBASKET_BUY_ITEM")
+    C_AuctionHouse.SendSearchQuery(C_AuctionHouse.MakeItemKey(thisBuy.itemID), priceSort, false)
+    C_Timer.After(10, function ()
+        if buying == thisBuy and thisBuy.looking then
+            skipItem("Couldn't buy")
+        end
+    end)
+end
+local function readForSale ()
+    local count = 0
+    for index = 1, C_AuctionHouse.GetNumCommoditySearchResults(buying.itemID) do
+        local result = C_AuctionHouse.GetCommoditySearchResultInfo(buying.itemID, index)
+        if result then
+            count = count + result.quantity - result.numOwnerItems -- You can't buy your own
+        end
+    end
+    if count < buying.qty and not C_AuctionHouse.HasFullCommoditySearchResults(buying.itemID) then
+        C_AuctionHouse.RequestMoreCommoditySearchResults(buying.itemID)
+        return
+    end
+    if count == 0 then
+        skipItem("None for sale:")
+    elseif count >= buying.qty then
+        skipItem("Couldn't buy")
+    else
+        forSale[buying.itemID] = count
+        print("CraftBasket: Only", count, "of", buying.qty, buying.name, "for sale. Click Buy Next to buy those")
+        stopBuying()
+    end
+end
+
 local buyWatcher = CreateFrame("Frame")
 buyWatcher:RegisterEvent("COMMODITY_PRICE_UPDATED") -- The final price came in
 buyWatcher:RegisterEvent("COMMODITY_PRICE_UNAVAILABLE") -- There aren't enough for sale
 buyWatcher:RegisterEvent("COMMODITY_PURCHASE_SUCCEEDED") -- You bought it
 buyWatcher:RegisterEvent("COMMODITY_PURCHASE_FAILED") -- You didn't
+buyWatcher:RegisterEvent("COMMODITY_SEARCH_RESULTS_UPDATED") -- The listings findForSale asked for
+buyWatcher:RegisterEvent("COMMODITY_SEARCH_RESULTS_ADDED") -- More of them
 buyWatcher:SetScript("OnEvent", function (self, event, priceOne, priceTwo)
     if not buying then
         return -- You're buying something on the Auction House's own page
     end
-    if event == "COMMODITY_PRICE_UPDATED" then
+    if event == "COMMODITY_SEARCH_RESULTS_UPDATED" or event == "COMMODITY_SEARCH_RESULTS_ADDED" then
+        if buying.looking and priceOne == buying.itemID then -- These two events bring an item ID, not a price
+            readForSale()
+        end
+    elseif event == "COMMODITY_PRICE_UPDATED" then
         buying.answered = true
         if priceTwo > GetMoney() then
             skipItem("Not enough gold for purchase")
             return
         end
         local what = buying.qty .. " " .. buying.name
-        local cost = C_CurrencyInfo.GetCoinTextureString(priceTwo)
+        local cost = C_CurrencyInfo.GetCoinTextureString(priceTwo) .. "?"
+        local price = getPrice(buying.itemID)
+        if price and priceTwo > price * buying.qty * 1.5 then -- Half as much again, or more
+            cost = cost .. "\n\n|cffff4040Careful, that's a lot more than your list says:|r " .. C_CurrencyInfo.GetCoinTextureString(price * buying.qty)
+        end
         StaticPopup_Show("CRAFTBASKET_BUY_ITEM", what, cost)
     elseif event == "COMMODITY_PURCHASE_SUCCEEDED" then
         print("CraftBasket: Bought", buying.qty, buying.name)
         rememberName(buying.itemID) -- So you can add it again by name
-        removeItem(buying.itemID)
+        local index = findItem(buying.itemID)
+        local left = index and CraftBasketDB.list[index].qty - buying.qty or 0
+        if left > 0 then -- There weren't enough, so keep the rest on the list
+            setQty(buying.itemID, left)
+            skipped[buying.itemID] = true
+        else
+            removeItem(buying.itemID)
+        end
         stopBuying()
-    else
+    elseif buying.confirmed then
         skipItem("Couldn't buy")
+    elseif not buying.looking then
+        findForSale()
     end
 end)
 
 StaticPopupDialogs["CRAFTBASKET_BUY_ITEM"] = {
-    text = "Buy %s for %s?",
+    text = "Buy %s for %s", -- The question mark comes with the price, so a warning can go after it
     button1 = "Yes",
     button2 = "No",
     timeout = 0,
     hideOnEscape = true,
     noCancelOnReuse = true,
     OnAccept = function (self)
+        buying.confirmed = true
         C_AuctionHouse.ConfirmCommoditiesPurchase(buying.itemID, buying.qty)
     end,
     OnCancel = function (self)
@@ -785,7 +933,9 @@ StaticPopupDialogs["CRAFTBASKET_BUY_ITEM"] = {
 function skipItem (reason)
     print("CraftBasket:", reason, buying.name)
     skipped[buying.itemID] = true
-    C_AuctionHouse.CancelCommoditiesPurchase()
+    if not buying.answered then -- Cancelling after the price came in shows "Internal auction error", so let that run out
+        C_AuctionHouse.CancelCommoditiesPurchase()
+    end
     stopBuying()
 end
 
