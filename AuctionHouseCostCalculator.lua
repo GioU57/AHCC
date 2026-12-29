@@ -19,6 +19,38 @@ local function findItem (itemID)
         end
     end
 end
+local function nameMatches (name, typed)
+    name = name:lower() -- TODO 1: turn the name into small letters
+    typed = typed:lower() -- TODO 2: do the same to the typed text
+    for word in typed:gmatch("%S+") do
+        local found = name:find(word, 1, true) -- TODO 3: replace nil by looking for the word inside the name
+        if not found then
+            return false
+        end
+    end
+    return true
+end
+-- Temporary tests, delete when they pass
+print("AHCC test 1, should be true:", nameMatches("Copper Ore", "ore cop"))
+print("AHCC test 2, should be true:", nameMatches("Copper Ore", "COPPER"))
+print("AHCC test 3, should be false:", nameMatches("Copper Ore", "copper bar"))
+local function rememberName (itemID)
+    local name = C_Item.GetItemNameByID(itemID)
+    if name then
+        AHCCDB.names[itemID] = name
+    end
+end
+local browseWatcher = CreateFrame("Frame")
+-- TODO 1: make browseWatcher listen for the two browse events
+    browseWatcher:RegisterEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    browseWatcher:RegisterEvent("AUCTION_HOUSE_BROWSE_RESULTS_ADDED")
+    browseWatcher:SetScript("OnEvent", function (self, event)
+    local results = C_AuctionHouse.GetBrowseResults()
+    for index, result in ipairs(results) do
+        local itemID = result.itemKey.itemID 
+        rememberName(itemID)
+    end
+end)
 local function addItem (itemID, qty)
     local index = findItem(itemID)
     qty = qty or 1
@@ -27,6 +59,7 @@ local function addItem (itemID, qty)
     else
         table.insert(AHCCDB.list, {itemID = itemID, qty = qty})
     end
+    rememberName(itemID)
     refreshList()
 end
 local function removeItem (itemID) 
@@ -103,7 +136,72 @@ textEntryBox:SetPoint("RIGHT", addItemButton, "LEFT", -8, 0)
 textEntryBox:SetHeight(20)
 textEntryBox:SetAutoFocus(false)
 
-addItemButton:SetScript("OnClick", function(self)
+local dropdown = CreateFrame("Frame", nil, listPanel, "InsetFrameTemplate")
+dropdown:SetPoint("TOPLEFT", textEntryBox, "BOTTOMLEFT", -5, -2)
+dropdown:SetPoint("TOPRIGHT", textEntryBox, "BOTTOMRIGHT", 0, -2)
+dropdown:SetHeight(120)
+dropdown:SetFrameStrata("DIALOG")
+dropdown:SetFixedFrameStrata(true) -- Keeps it in front when the main window changes layer
+dropdown:Hide()
+
+local function findMatches (typed)
+    local matches = {}
+    if typed == "" then
+        return {}
+    end
+    for itemID, name in pairs(AHCCDB.names) do
+        if nameMatches(name, typed) then
+            table.insert(matches, {itemID = itemID, name = name})
+        end
+    end
+    return matches
+end
+local matchRows = {}
+local function createMatchRow (index)
+    local row = CreateFrame("Button", nil, dropdown)
+    row:SetHeight(22)
+    row:SetPoint("TOPLEFT", dropdown, "TOPLEFT", 4, -5 - (index - 1) * 22)
+    row:SetPoint("RIGHT", dropdown, "RIGHT", -4, 0)
+    row.name = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    row.name:SetPoint("LEFT", row, "LEFT", 5, 0)
+    row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
+    row:SetScript("OnClick", function (self)
+        addItem(row.itemID)
+        textEntryBox:SetText("")
+        textEntryBox:ClearFocus()
+    end)
+
+    matchRows[index] = row
+    return row
+end
+local function showMatches ()
+    local matches = findMatches(textEntryBox:GetText())
+    dropdown:SetShown(#matches > 0)
+    local count = math.min(#matches, 5)
+    for index = 1, count do
+        local row = matchRows[index] or createMatchRow(index)
+        row.name:SetText(matches[index].name)
+        row.itemID = matches[index].itemID
+        row:Show()
+    end
+    for index = count + 1, #matchRows do
+        matchRows[index]:Hide()
+    end
+end
+textEntryBox:SetScript("OnTextChanged", function (self)
+    showMatches()
+end)
+textEntryBox:SetScript("OnEnterPressed", function (self)
+    local text = self:GetText()
+    local searchBar = AuctionHouseFrame.SearchBar
+    if text ~= "" and searchBar then
+        searchBar:SetSearchText(text)
+        searchBar:StartSearch()
+    end
+    self:ClearFocus()
+end)
+
+addItemButton:SetScript("OnClick", function (self)
     local text = textEntryBox:GetText()
     local itemID = C_Item.GetItemInfoInstant(tonumber(text) or text)
     if itemID then
@@ -113,13 +211,13 @@ addItemButton:SetScript("OnClick", function(self)
         print("AHCC: Item was not found")
     end 
 end)
-hooksecurefunc(ChatFrameUtil, "InsertLink", function(link)
+hooksecurefunc(ChatFrameUtil, "InsertLink", function (link)
         if textEntryBox:HasFocus() then
             textEntryBox:SetText(link)
         end
 end)
 
-textEntryBox:SetScript("OnReceiveDrag", function(self)
+textEntryBox:SetScript("OnReceiveDrag", function (self)
     local kind, itemID = GetCursorInfo()
     if kind == "item" then
         addItem(itemID)
@@ -139,7 +237,7 @@ local listContent = CreateFrame("Frame", nil, importScrollFrame)
 listContent:SetSize(400, 1)
 importScrollFrame:SetScrollChild(listContent)
 local rows = {}
-local function createRow(index) 
+local function createRow (index) 
     local row = CreateFrame("Frame", nil, listContent)
     row:SetSize(400, 24)
     row:SetPoint("TOPLEFT", listContent, "TOPLEFT", 0, -(index - 1) * 24)
@@ -150,11 +248,11 @@ local function createRow(index)
     row.qty:SetPoint("RIGHT", row, "RIGHT", -130, 0)
     row.qty:SetAutoFocus(false)
     row.qty:SetNumeric(true)
-    row.qty:SetScript("OnEscapePressed", function(self)
+    row.qty:SetScript("OnEscapePressed", function (self)
         refreshList()
         self:ClearFocus()
     end)
-    local function saveAndNext(self)
+    local function saveAndNext (self)
         if row.qty:GetNumber() > 0 then
             setQty(row.itemID, row.qty:GetNumber())
         else
@@ -174,7 +272,7 @@ local function createRow(index)
     row.down:SetSize(20, 20)
     row.down:SetPoint("RIGHT", row.qty, "LEFT", -8, 0)
     row.down:SetText("v")
-    row.down:SetScript("OnClick", function(self)
+    row.down:SetScript("OnClick", function (self)
         setQty(row.itemID, row.qty:GetNumber() - 1)
     end)
 
@@ -182,7 +280,7 @@ local function createRow(index)
     row.up:SetSize(20, 20)
     row.up:SetPoint("LEFT", row.qty, "RIGHT", 4, 0)
     row.up:SetText("^")
-    row.up:SetScript("OnClick", function(self)
+    row.up:SetScript("OnClick", function (self)
         setQty(row.itemID, row.qty:GetNumber() + 1)
     end)
 
@@ -190,12 +288,12 @@ local function createRow(index)
     row.remove:SetSize(20, 20)
     row.remove:SetPoint("RIGHT", row, "RIGHT", -4, 0)
     row.remove:SetText("X")
-    row.remove:SetScript("OnClick", function(self)
+    row.remove:SetScript("OnClick", function (self)
         removeItem(row.itemID)
     end)
 
     row:EnableMouse(true)
-    local function updateRemove()
+    local function updateRemove ()
         if row:IsMouseOver() then
             row.remove:Show()
         else
@@ -250,16 +348,16 @@ local pasteBox = CreateFrame("EditBox", nil, scrollWheel1)
 pasteBox:SetFontObject("ChatFontNormal")
 pasteBox:SetAutoFocus(false)
 pasteBox:SetWidth(400)
-pasteBox:SetScript("OnEscapePressed", function(self)
+pasteBox:SetScript("OnEscapePressed", function (self)
     pasteBox:ClearFocus()
 end)
 pasteBox:SetMultiLine(true)
 scrollWheel1:SetScrollChild(pasteBox)
 scrollWheel1:EnableMouse(true)
-scrollWheel1:SetScript("OnMouseDown", function(self)
+scrollWheel1:SetScript("OnMouseDown", function (self)
     pasteBox:SetFocus()
 end)
-importCSV:SetScript("OnClick", function(self)
+importCSV:SetScript("OnClick", function (self)
     if importPanel:IsShown() then
         importPanel:Hide()
         listBox:SetPoint("TOPLEFT", listPanel, "TOPLEFT", 4, -30)
@@ -271,7 +369,7 @@ importCSV:SetScript("OnClick", function(self)
     end
 end)
 
-importButton:SetScript("OnClick", function(self)
+importButton:SetScript("OnClick", function (self)
     local text = pasteBox:GetText()
     for line in text:gmatch("[^\r\n]+") do
         local price, name = line:match('^(%d+),"(.-)"')
@@ -312,13 +410,31 @@ listNameBox:SetPoint("RIGHT", saveButton, "LEFT", -8, 0)
 listNameBox:SetHeight(20)
 listNameBox:SetAutoFocus(false)
 
-saveButton:SetScript("OnClick", function(self)
-    local name = listNameBox:GetText()
-    if name ~= "" then 
-        saveList(name)
+StaticPopupDialogs["AHCC_OVERWRITE_LIST"] = {
+    text = "You already have a saved list called \"%s\". Save over it?",
+    button1 = "Yes",
+    button2 = "No",
+    timeout = 0,
+    hideOnEscape = true,
+    OnAccept = function (self, data)
+        saveList(data)
         listNameBox:SetText("")
         listNameBox:ClearFocus()
-        print("AHCC: Saved list:", name)
+        print("AHCC: Saved list:", data)
+    end
+}
+
+saveButton:SetScript("OnClick", function (self)
+    local name = listNameBox:GetText()
+    if name ~= "" then 
+        if AHCCDB.savedLists[name] then
+            StaticPopup_Show("AHCC_OVERWRITE_LIST", name, nil, name)
+        else
+            saveList(name)
+            listNameBox:SetText("")
+            listNameBox:ClearFocus()
+            print("AHCC: Saved list:", name)
+        end
     else
         print("AHCC: Type a name for the list first")
     end
@@ -351,7 +467,7 @@ local function ShowTab (tabNumber)
         tabButton:SetText("Shopping List")
     end
 end
-tabButton:SetScript("OnClick", function(self)
+tabButton:SetScript("OnClick", function (self)
     if listPanel:IsShown() then
         ShowTab(2)
     else 
@@ -363,8 +479,22 @@ local savedListsButton = CreateFrame("Button", nil, listPanel, "UIPanelButtonTem
 savedListsButton:SetSize(90, 22)
 savedListsButton:SetPoint("BOTTOMLEFT", listPanel, "BOTTOMLEFT", 4, 4)
 savedListsButton:SetText("Saved Lists")
-savedListsButton:SetScript("OnClick", function(self)
+savedListsButton:SetScript("OnClick", function (self)
     ShowTab(3)
+end)
+
+local addViewedButton = CreateFrame("Button", nil, listPanel, "UIPanelButtonTemplate")
+addViewedButton:SetSize(130, 22)
+addViewedButton:SetPoint("LEFT", savedListsButton, "RIGHT", 4, 0)
+addViewedButton:SetText("Add Viewed Item")
+addViewedButton:SetScript("OnClick", function (self)
+    local buyPage = AuctionHouseFrame.CommoditiesBuyFrame
+    if buyPage and buyPage:IsShown() then
+        local itemID = buyPage:GetItemID()
+        addItem(itemID)
+    else
+        print("AHCC: Open an item's buy page first")
+    end
 end)
 
 local savedBox = CreateFrame("Frame", nil, savedPanel, "InsetFrameTemplate")
@@ -375,7 +505,7 @@ local loadModeButton = CreateFrame("Button", nil, savedPanel, "UIPanelButtonTemp
 loadModeButton:SetSize(130, 22)
 loadModeButton:SetPoint("BOTTOMLEFT", savedPanel, "BOTTOMLEFT", 4, 4)
 loadModeButton:SetText("Loading: Add")
-loadModeButton:SetScript("OnClick", function(self)
+loadModeButton:SetScript("OnClick", function (self)
     if loadMode == "add" then
         loadMode = "replace"
         self:SetText("Loading: Replace")
@@ -399,7 +529,7 @@ StaticPopupDialogs["AHCC_DELETE_LIST"] = {
     button2 = "No",
     timeout = 0,
     hideOnEscape = true, 
-    OnAccept = function(self, data)
+    OnAccept = function (self, data)
         deleteList(data)
     end
 }
@@ -410,7 +540,7 @@ StaticPopupDialogs["AHCC_REPLACE_LIST"] = {
     button2 = "No",
     timeout = 0,
     hideOnEscape = true,
-    OnAccept = function(self, data)
+    OnAccept = function (self, data)
         loadList(data)
         ShowTab(1)
     end
@@ -429,7 +559,7 @@ local function createSavedRow (index)
     row.delete:SetSize(60, 20)
     row.delete:SetPoint("RIGHT", row, "RIGHT", -4, 0)
     row.delete:SetText("Delete")
-    row.delete:SetScript("OnClick", function(self)
+    row.delete:SetScript("OnClick", function (self)
         StaticPopup_Show("AHCC_DELETE_LIST", row.listName, nil, row.listName)
     end)
 
@@ -437,7 +567,7 @@ local function createSavedRow (index)
     row.load:SetSize(60, 20)
     row.load:SetPoint("RIGHT", row.delete, "LEFT", -4, 0)
     row.load:SetText("Load")
-    row.load:SetScript("OnClick", function(self)
+    row.load:SetScript("OnClick", function (self)
         if loadMode == "replace" then
             StaticPopup_Show("AHCC_REPLACE_LIST", row.listName, nil, row.listName)
         else
@@ -481,13 +611,13 @@ local function AttachToAH ()
     local width, height = AuctionHouseFrame:GetSize()
     mainFrame:SetSize(width * .75, height)
     mainFrame:SetPoint("TOPLEFT", AuctionHouseFrame, "TOPRIGHT", 4, 0)
-    AuctionHouseFrame:HookScript("OnShow", function(self)
+    AuctionHouseFrame:HookScript("OnShow", function (self)
         mainFrame:ClearAllPoints()
         mainFrame:SetPoint("TOPLEFT", AuctionHouseFrame, "TOPRIGHT", 4, 0)
         ShowTab(1)
         mainFrame:Show()
     end)
-    AuctionHouseFrame:HookScript("OnHide", function(self)
+    AuctionHouseFrame:HookScript("OnHide", function (self)
         mainFrame:Hide()
     end)
 end
@@ -498,18 +628,18 @@ mainFrame:EnableMouse(true)
 mainFrame:SetMovable(true)
 mainFrame:RegisterForDrag("LeftButton")
 
-mainFrame:SetScript("OnDragStart", function(self)
+mainFrame:SetScript("OnDragStart", function (self)
     self:StartMoving()
 end)
 
-mainFrame:SetScript("OnDragStop", function(self)
+mainFrame:SetScript("OnDragStop", function (self)
     self:StopMovingOrSizing()
     self:SetUserPlaced(false)
 end)
 
 mainFrame:Hide()
 SLASH_AHCC1 = "/ahcc"
-SlashCmdList["AHCC"] = function()
+SlashCmdList["AHCC"] = function ()
     if not AuctionHouseFrame or not AuctionHouseFrame:IsShown() then
         print("AHCC: Open the Auction House first.")
         return
