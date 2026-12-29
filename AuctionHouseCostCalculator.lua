@@ -10,6 +10,12 @@ end
 if not AHCCDB.savedLists then
     AHCCDB.savedLists = {}
 end
+if not AHCCDB.prices then
+    AHCCDB.prices = {}
+end
+if not AHCCDB.scanTime then
+    AHCCDB.scanTime = 0
+end
 local refreshList
 local refreshSavedLists
 local function findItem (itemID)
@@ -20,10 +26,10 @@ local function findItem (itemID)
     end
 end
 local function nameMatches (name, typed)
-    name = name:lower() -- TODO 1: turn the name into small letters
-    typed = typed:lower() -- TODO 2: do the same to the typed text
+    name = name:lower()
+    typed = typed:lower()
     for word in typed:gmatch("%S+") do
-        local found = name:find(word, 1, true) -- TODO 3: replace nil by looking for the word inside the name
+        local found = name:find(word, 1, true)
         if not found then
             return false
         end
@@ -40,11 +46,26 @@ local function rememberName (itemID)
         AHCCDB.names[itemID] = name
     end
 end
+local function rememberPrice (itemID, count, buyout)
+    if itemID and count > 0 and buyout > 0 then
+        buyout = math.floor(buyout/count)
+        if AHCCDB.prices[itemID] == nil or AHCCDB.prices[itemID] > buyout then
+            AHCCDB.prices[itemID] = buyout
+        end
+    end
+end
+-- Temporary tests with a made-up item, delete when they pass
+rememberPrice(-1, 3, 250)
+print("AHCC price test 1, should be 83:", AHCCDB.prices[-1])
+rememberPrice(-1, 10, 400)
+print("AHCC price test 2, should be 40:", AHCCDB.prices[-1])
+rememberPrice(-1, 1, 90)
+print("AHCC price test 3, should be 40:", AHCCDB.prices[-1])
+AHCCDB.prices[-1] = nil
 local browseWatcher = CreateFrame("Frame")
--- TODO 1: make browseWatcher listen for the two browse events
-    browseWatcher:RegisterEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
-    browseWatcher:RegisterEvent("AUCTION_HOUSE_BROWSE_RESULTS_ADDED")
-    browseWatcher:SetScript("OnEvent", function (self, event)
+browseWatcher:RegisterEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+browseWatcher:RegisterEvent("AUCTION_HOUSE_BROWSE_RESULTS_ADDED")
+browseWatcher:SetScript("OnEvent", function (self, event)
     local results = C_AuctionHouse.GetBrowseResults()
     for index, result in ipairs(results) do
         local itemID = result.itemKey.itemID 
@@ -120,6 +141,55 @@ local scanButton = CreateFrame("Button", nil, listPanel, "UIPanelButtonTemplate"
 scanButton:SetSize(70, 22)
 scanButton:SetPoint("RIGHT", listPanel, "TOPRIGHT", -74, -12)
 scanButton:SetText("Scan AH")
+local scanWatcher = CreateFrame("Frame")
+local function finishScan ()
+    local priced = 0
+    for itemID, price in pairs(AHCCDB.prices) do
+        priced = priced + 1
+    end
+    print("AHCC: Scan finished, items with a price:", priced)
+    refreshList() -- Show the new prices
+end
+local groupSize = 1000
+local function readGroup (first, total)
+    local last = math.min(first + groupSize - 1, total - 1)
+    for index = first, last do
+        local _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID = C_AuctionHouse.GetReplicateItemInfo(index)
+        rememberPrice(itemID, count, buyout)
+    end
+    if last == total - 1 then
+        finishScan()
+        return
+    else
+        C_Timer.After(0, function (self)
+            readGroup(last + 1, total)
+        end)
+    end
+end
+scanWatcher:SetScript("OnEvent", function (self, event)
+    scanWatcher:UnregisterEvent("REPLICATE_ITEM_LIST_UPDATE") -- The game sends this event more than once
+    local total = C_AuctionHouse.GetNumReplicateItems()
+    if total == 0 then
+        print("AHCC: The scan came back empty, try again later")
+        return
+    end
+    print("AHCC: Reading listings:", total)
+    AHCCDB.prices = {} -- Start empty, so prices from an older scan don't stay
+    AHCCDB.scanTime = GetServerTime()
+    readGroup(0, total)
+end)
+local scanWait = 15 * 60 -- 15 minutes, in seconds
+scanButton:SetScript("OnClick", function (self)
+    local wait = AHCCDB.scanTime + scanWait - GetServerTime()
+    if wait > 0 then
+        print("AHCC: Minutes until you can scan again:", math.ceil(wait / 60))
+        return
+    end
+    print("AHCC: Scanning, this can take a minute")
+    scanWatcher:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
+    C_AuctionHouse.ReplicateItems()
+end)
+
 local importCSV = CreateFrame("Button", nil,  listPanel, "UIPanelButtonTemplate" )
 importCSV:SetSize(70, 22)
 importCSV:SetPoint("LEFT", scanButton, "RIGHT", 4, 0)
@@ -234,18 +304,18 @@ importScrollFrame:SetPoint("TOPLEFT", listBox, "TOPLEFT", 3, -6)
 importScrollFrame:SetPoint("BOTTOMRIGHT", listBox, "BOTTOMRIGHT", -31, 6)
 
 local listContent = CreateFrame("Frame", nil, importScrollFrame)
-listContent:SetSize(400, 1)
+listContent:SetSize(530, 1)
 importScrollFrame:SetScrollChild(listContent)
 local rows = {}
 local function createRow (index) 
     local row = CreateFrame("Frame", nil, listContent)
-    row:SetSize(400, 24)
+    row:SetSize(530, 24)
     row:SetPoint("TOPLEFT", listContent, "TOPLEFT", 0, -(index - 1) * 24)
     row.name = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     row.name:SetPoint("LEFT", row,"LEFT", 5, 0)
     row.qty = CreateFrame("EditBox", nil, row, "InputBoxTemplate")
     row.qty:SetSize(36, 20)
-    row.qty:SetPoint("RIGHT", row, "RIGHT", -130, 0)
+    row.qty:SetPoint("RIGHT", row, "RIGHT", -180, 0)
     row.qty:SetAutoFocus(false)
     row.qty:SetNumeric(true)
     row.qty:SetScript("OnEscapePressed", function (self)
@@ -292,6 +362,9 @@ local function createRow (index)
         removeItem(row.itemID)
     end)
 
+    row.cost = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    row.cost:SetPoint("RIGHT", row.remove, "LEFT", -6, 0)
+
     row:EnableMouse(true)
     local function updateRemove ()
         if row:IsMouseOver() then
@@ -312,12 +385,52 @@ local function createRow (index)
     rows[index] = row
     return row
 end
+local totalLabel = listPanel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+totalLabel:SetPoint("RIGHT", listPanel, "BOTTOMRIGHT", -100, 15)
+local ageLabel = mainFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+ageLabel:SetPoint("RIGHT", mainFrame, "TOPRIGHT", -30, -11)
+local function showAge ()
+    local minutes = math.floor((GetServerTime() - AHCCDB.scanTime) / 60)
+    if AHCCDB.scanTime == 0 then
+        ageLabel:SetText("No prices yet")
+    elseif minutes < 60 then
+        ageLabel:SetText("Prices from " .. minutes .. " min ago")
+    elseif minutes < 24 * 60 then
+        ageLabel:SetText("Prices from " .. math.floor(minutes / 60) .. " h ago")
+    else
+        ageLabel:SetText("Prices from " .. math.floor(minutes / 60 / 24) .. " d ago")
+    end
+end
+local function itemCost (item)
+    local price = AHCCDB.prices[item.itemID]
+    if price then
+        return price * item.qty
+    end
+end
+local function listTotal ()
+    local total, missing = 0, 0
+    for index, item in ipairs(AHCCDB.list) do
+        local cost = itemCost(item)
+        if cost then
+            total = total + cost
+        else
+            missing = missing + 1
+        end
+    end
+    return total, missing
+end
 function refreshList () 
     for index, item in ipairs(AHCCDB.list) do
         local row = rows[index] or createRow(index)
         row.name:SetText(C_Item.GetItemNameByID(item.itemID) or item.itemID)
         row.qty:SetText(item.qty)
         row.itemID = item.itemID
+        local cost = itemCost(item)
+        if cost then
+            row.cost:SetText(C_CurrencyInfo.GetCoinTextureString(cost))
+        else
+            row.cost:SetText("no price")
+        end
         row:Show()
     end
     local first = #AHCCDB.list + 1
@@ -326,7 +439,14 @@ function refreshList ()
         rows[index]:Hide()
     end
     listContent:SetHeight(math.max(1, #AHCCDB.list * 24))
-    
+
+    local total, missing = listTotal()
+    local text = "Total: " .. C_CurrencyInfo.GetCoinTextureString(total)
+    if missing > 0 then
+        text = text .. " Missing: " .. missing
+    end
+    totalLabel:SetText(text)
+    showAge()
 end
 refreshList()
 
@@ -497,6 +617,96 @@ addViewedButton:SetScript("OnClick", function (self)
     end
 end)
 
+-- Buying. The game only starts a purchase from a click, so each click buys one item
+local buying -- The item you're buying right now, or nil
+local skipped = {} -- Items Buy Next has passed over, stored by item ID
+local skipItem
+
+local buyButton = CreateFrame("Button", nil, listPanel, "UIPanelButtonTemplate")
+buyButton:SetSize(90, 22)
+buyButton:SetPoint("BOTTOMRIGHT", listPanel, "BOTTOMRIGHT", -4, 4)
+buyButton:SetText("Buy Next")
+
+local function nextToBuy ()
+    for index, item in ipairs(AHCCDB.list) do
+        if not skipped[item.itemID] then
+            return item
+        end
+    end
+end
+local function stopBuying ()
+    buying = nil
+    buyButton:SetEnabled(true)
+    StaticPopup_Hide("AHCC_BUY_ITEM")
+end
+buyButton:SetScript("OnClick", function (self)
+    local item = nextToBuy()
+    if not item then
+        print("AHCC: That was the end of your list")
+        skipped = {} -- The next click starts from the top again
+        return
+    end
+    local name = C_Item.GetItemNameByID(item.itemID) or item.itemID
+    local thisBuy = {itemID = item.itemID, qty = item.qty, name = name}
+    buying = thisBuy
+    buyButton:SetEnabled(false) -- Grey until this one is done
+    C_AuctionHouse.StartCommoditiesPurchase(thisBuy.itemID, thisBuy.qty)
+    C_Timer.After(10, function ()
+        if buying == thisBuy and not thisBuy.answered then
+            skipItem("No answer for")
+        end
+    end)
+end)
+
+local buyWatcher = CreateFrame("Frame")
+buyWatcher:RegisterEvent("COMMODITY_PRICE_UPDATED") -- The final price came in
+buyWatcher:RegisterEvent("COMMODITY_PRICE_UNAVAILABLE") -- There aren't enough for sale
+buyWatcher:RegisterEvent("COMMODITY_PURCHASE_SUCCEEDED") -- You bought it
+buyWatcher:RegisterEvent("COMMODITY_PURCHASE_FAILED") -- You didn't
+buyWatcher:SetScript("OnEvent", function (self, event, priceOne, priceTwo)
+    if not buying then
+        return -- You're buying something on the Auction House's own page
+    end
+    if event == "COMMODITY_PRICE_UPDATED" then
+        buying.answered = true
+        if priceTwo > GetMoney() then
+            skipItem("Not enough gold for purchase")
+            return
+        end
+        local what = buying.qty .. " " .. buying.name
+        local cost = C_CurrencyInfo.GetCoinTextureString(priceTwo)
+        StaticPopup_Show("AHCC_BUY_ITEM", what, cost)
+    elseif event == "COMMODITY_PURCHASE_SUCCEEDED" then
+        print("AHCC: Bought", buying.qty, buying.name)
+        removeItem(buying.itemID)
+        stopBuying()
+    else
+        skipItem("Couldn't buy")
+    end
+end)
+
+StaticPopupDialogs["AHCC_BUY_ITEM"] = {
+    text = "Buy %s for %s?",
+    button1 = "Yes",
+    button2 = "No",
+    timeout = 0,
+    hideOnEscape = true,
+    noCancelOnReuse = true,
+    OnAccept = function (self)
+        C_AuctionHouse.ConfirmCommoditiesPurchase(buying.itemID, buying.qty)
+    end,
+    OnCancel = function (self)
+        skipItem("Skipped Item")
+    end
+}
+
+function skipItem (reason)
+    print("AHCC:", reason, buying.name)
+    skipped[buying.itemID] = true
+    C_AuctionHouse.CancelCommoditiesPurchase()
+    stopBuying()
+end
+
 local savedBox = CreateFrame("Frame", nil, savedPanel, "InsetFrameTemplate")
 savedBox:SetPoint("TOPLEFT", savedPanel, "TOPLEFT", 4, -30)
 savedBox:SetPoint("BOTTOMRIGHT", savedPanel, "BOTTOMRIGHT", -4, 30)
@@ -614,10 +824,14 @@ local function AttachToAH ()
     AuctionHouseFrame:HookScript("OnShow", function (self)
         mainFrame:ClearAllPoints()
         mainFrame:SetPoint("TOPLEFT", AuctionHouseFrame, "TOPRIGHT", 4, 0)
+        stopBuying() -- In case the last purchase never got an answer
+        skipped = {}
+        showAge()
         ShowTab(1)
         mainFrame:Show()
     end)
     AuctionHouseFrame:HookScript("OnHide", function (self)
+        StaticPopup_Hide("AHCC_BUY_ITEM")
         mainFrame:Hide()
     end)
 end
