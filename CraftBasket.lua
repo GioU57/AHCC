@@ -62,6 +62,18 @@ print("CraftBasket price test 2, should be 40:", CraftBasketDB.prices[-1])
 rememberPrice(-1, 1, 90)
 print("CraftBasket price test 3, should be 40:", CraftBasketDB.prices[-1])
 CraftBasketDB.prices[-1] = nil
+-- The game only knows items by name if you've had them since logging in, so check the remembered names too
+local function findItemID (text)
+    local itemID = C_Item.GetItemInfoInstant(tonumber(text) or text)
+    if itemID then
+        return itemID
+    end
+    for knownID, name in pairs(CraftBasketDB.names) do
+        if name:lower() == text:lower() then
+            return knownID
+        end
+    end
+end
 local browseWatcher = CreateFrame("Frame")
 browseWatcher:RegisterEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
 browseWatcher:RegisterEvent("AUCTION_HOUSE_BROWSE_RESULTS_ADDED")
@@ -154,8 +166,11 @@ local groupSize = 1000
 local function readGroup (first, total)
     local last = math.min(first + groupSize - 1, total - 1)
     for index = first, last do
-        local _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID = C_AuctionHouse.GetReplicateItemInfo(index)
+        local name, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID = C_AuctionHouse.GetReplicateItemInfo(index)
         rememberPrice(itemID, count, buyout)
+        if itemID and name and name ~= "" then
+            CraftBasketDB.names[itemID] = name
+        end
     end
     if last == total - 1 then
         finishScan()
@@ -179,7 +194,13 @@ scanWatcher:SetScript("OnEvent", function (self, event)
     readGroup(0, total)
 end)
 local scanWait = 15 * 60 -- 15 minutes, in seconds
+-- Auctionator is another addon. If the player has it, its prices come first
+local auctionator = Auctionator and Auctionator.API and Auctionator.API.v1
 scanButton:SetScript("OnClick", function (self)
+    if auctionator then
+        print("CraftBasket: No need to scan, Auctionator's scans already give you prices. For newer ones, scan with Auctionator")
+        return
+    end
     local wait = CraftBasketDB.scanTime + scanWait - GetServerTime()
     if wait > 0 then
         print("CraftBasket: Minutes until you can scan again:", math.ceil(wait / 60))
@@ -261,8 +282,22 @@ end
 textEntryBox:SetScript("OnTextChanged", function (self)
     showMatches()
 end)
+-- Adds the item in the search box. Gives back its ID, or nil if the game doesn't know it
+local function addTyped ()
+    local text = textEntryBox:GetText()
+    local itemID = findItemID(text)
+    if itemID then
+        addItem(itemID)
+        textEntryBox:SetText("")
+    end
+    return itemID
+end
 textEntryBox:SetScript("OnEnterPressed", function (self)
     local text = self:GetText()
+    local itemID = text ~= "" and addTyped()
+    if itemID then
+        text = C_Item.GetItemNameByID(itemID) or text -- So an ID or a link searches by name
+    end
     local searchBar = AuctionHouseFrame.SearchBar
     if text ~= "" and searchBar then
         searchBar:SetSearchText(text)
@@ -272,14 +307,9 @@ textEntryBox:SetScript("OnEnterPressed", function (self)
 end)
 
 addItemButton:SetScript("OnClick", function (self)
-    local text = textEntryBox:GetText()
-    local itemID = C_Item.GetItemInfoInstant(tonumber(text) or text)
-    if itemID then
-        addItem(itemID)
-        textEntryBox:SetText("")
-    else
+    if not addTyped() then
         print("CraftBasket: Item was not found")
-    end 
+    end
 end)
 hooksecurefunc(ChatFrameUtil, "InsertLink", function (link)
         if textEntryBox:HasFocus() then
@@ -389,9 +419,15 @@ local totalLabel = listPanel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 totalLabel:SetPoint("RIGHT", listPanel, "BOTTOMRIGHT", -100, 15)
 local ageLabel = mainFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 ageLabel:SetPoint("RIGHT", mainFrame, "TOPRIGHT", -30, -11)
+local function getPrice (itemID)
+    local price = auctionator and auctionator.GetAuctionPriceByItemID("CraftBasket", itemID)
+    return price or CraftBasketDB.prices[itemID]
+end
 local function showAge ()
     local minutes = math.floor((GetServerTime() - CraftBasketDB.scanTime) / 60)
-    if CraftBasketDB.scanTime == 0 then
+    if auctionator then
+        ageLabel:SetText("Prices from Auctionator")
+    elseif CraftBasketDB.scanTime == 0 then
         ageLabel:SetText("No prices yet")
     elseif minutes < 60 then
         ageLabel:SetText("Prices from " .. minutes .. " min ago")
@@ -402,7 +438,7 @@ local function showAge ()
     end
 end
 local function itemCost (item)
-    local price = CraftBasketDB.prices[item.itemID]
+    local price = getPrice(item.itemID)
     if price then
         return price * item.qty
     end
@@ -449,6 +485,11 @@ function refreshList ()
     showAge()
 end
 refreshList()
+if auctionator then
+    auctionator.RegisterForDBUpdate("CraftBasket", function ()
+        refreshList() -- Auctionator has new prices
+    end)
+end
 
 local importPanel = CreateFrame("Frame", nil, listPanel, "InsetFrameTemplate")
 importPanel:SetPoint("TOPLEFT", listPanel, "TOPLEFT", 4, -30)
@@ -492,15 +533,22 @@ end)
 importButton:SetScript("OnClick", function (self)
     local text = pasteBox:GetText()
     for line in text:gmatch("[^\r\n]+") do
-        local price, name = line:match('^(%d+),"(.-)"')
-        if name then
-            print("Price:", C_CurrencyInfo.GetCoinTextureString(tonumber(price)), "Name:", name)
-            local itemID = C_Item.GetItemInfoInstant(name)
-            if itemID then
-                addItem(itemID)
-            else
-                print("CraftBasket: Item was not found:", name)
+        -- An export line (10,"Linen Cloth") starts with the price. Any other line is a name, with or without an amount
+        local name = line:match('^%d+,"(.-)"') or line:match("^%s*(.-)%s*$")
+        local itemID = findItemID(name)
+        local qty = 1
+        if not itemID then
+            local amount, rest = name:match("^(%d+)%s*x?%s+(.+)$") -- 10 Linen Cloth, or 10x Linen Cloth
+            if amount then
+                qty = math.max(1, tonumber(amount))
+                name = rest
+                itemID = findItemID(name)
             end
+        end
+        if itemID then
+            addItem(itemID, qty)
+        elseif name:match('^[^"]') then -- Leaves out empty lines and the export's header row
+            print("CraftBasket: Item was not found:", name)
         end
     end
 end)
@@ -511,6 +559,9 @@ professionPanel:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -10, 10)
 local professionLabel = professionPanel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 professionLabel:SetPoint("TOP", professionPanel, "TOP", 0, -1)
 professionLabel:SetText("Professions")
+local soonLabel = professionPanel:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
+soonLabel:SetPoint("CENTER", professionPanel, "CENTER", 0, 0)
+soonLabel:SetText("Coming soon!")
 
 local savedPanel = CreateFrame("Frame", nil, mainFrame)
 savedPanel:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 10, -30)
@@ -826,7 +877,7 @@ local function AttachToAH ()
         mainFrame:SetPoint("TOPLEFT", AuctionHouseFrame, "TOPRIGHT", 4, 0)
         stopBuying() -- In case the last purchase never got an answer
         skipped = {}
-        showAge()
+        refreshList() -- Show the newest prices
         ShowTab(1)
         mainFrame:Show()
     end)

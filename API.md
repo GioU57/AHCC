@@ -52,18 +52,21 @@ Anything you do *to* a frame, button, text box or string uses a colon.
 | `findItem(itemID)` | Looks for an item in the current list | Its position, or `nil` |
 | `nameMatches(name, typed)` | Checks that every typed word is somewhere in the name, in any order | `true` or `false` |
 | `rememberName(itemID)` | Stores an item's name in `CraftBasketDB.names` under its ID, if the game has loaded the name | nothing |
+| `findItemID(text)` | Finds the item for a typed ID, link or full name. It also checks the names in `CraftBasketDB.names` | The item's ID, or `nil` |
 | `rememberPrice(itemID, count, buyout)` | Works out the price for one, and stores it in `CraftBasketDB.prices` if it's the first or the lowest so far | nothing |
 | `readGroup(first, total)` | Reads up to 1,000 listings from a scan, starting at `first`. Then it reads the next group a moment later, or finishes | nothing |
 | `finishScan()` | Counts the items that got a price, prints it and refreshes the list | nothing |
+| `getPrice(itemID)` | Finds the price for one: Auctionator's if the player has that addon, or else the one in `CraftBasketDB.prices` | The price in copper, or `nil` |
 | `itemCost(item)` | Works out what one row costs: the price for one, times how many you need | The cost in copper, or `nil` if there's no price |
 | `listTotal()` | Adds up what the whole list costs | Two answers: the total, and how many items have no price |
-| `showAge()` | Shows how long ago your last scan was, at the top right of the window | nothing |
+| `showAge()` | Shows where the prices come from or how old they are, at the top right of the window | nothing |
 | `nextToBuy()` | Looks for the first item on your list that you haven't skipped | The item, or `nil` at the end of the list |
 | `skipItem(reason)` | Prints why, remembers to pass over this item, cancels its purchase and calls `stopBuying` | nothing |
 | `stopBuying()` | Forgets which item you're buying, closes the popup and makes Buy Next work again | nothing |
 | `findMatches(typed)` | Collects the remembered names that match the typed text | A list of `{itemID, name}`, empty if nothing is typed |
 | `createMatchRow(index)` | Builds one clickable dropdown row, once. Clicking it adds the item and clears the search box | The row |
 | `showMatches()` | Shows up to 5 matches for the search box in the dropdown, or hides it if there are none | nothing |
+| `addTyped()` | Adds the item in the search box to the list, and clears the box | The item's ID, or `nil` if the game doesn't know it |
 | `addItem(itemID, [qty])` | Adds an item, or raises its quantity if it's already there. `qty` is 1 if left out | nothing |
 | `removeItem(itemID)` | Takes an item off the list | nothing |
 | `setQty(itemID, qty)` | Sets an item's quantity, never below 1 | nothing |
@@ -212,7 +215,7 @@ tonumber("42")      -- 42
 tonumber("hello")   -- nil
 ```
 
-**In the project:** letting Add Item accept an item ID, and turning the CSV price into a number.
+**In the project:** letting Add Item accept an item ID, and turning an amount in the import into a number.
 
 ### `math.max(a, b, ...) → number`
 Gives back the biggest. Handy for a lowest allowed value.
@@ -408,7 +411,7 @@ for word in ("one two three"):gmatch("%a+") do
 end
 ```
 
-**In the project:** the CSV import uses `gmatch` to get each line, then `match` to get the price and name from it.
+**In the project:** the import uses `gmatch` to get each line, then `match` to get the name from it, and the amount if there is one. It reads `10,"Linen Cloth"` (an export, where 10 is the price), `10 Linen Cloth`, `10x Linen Cloth` and `Linen Cloth`.
 
 ### `text:lower() → text in small letters`
 Gives back a new text and leaves the old one alone, so store the answer: `name = name:lower()`.
@@ -753,7 +756,7 @@ These work together to make a window you can move:
 ## 14. Items, money and the cursor
 
 ### `C_Item.GetItemInfoInstant(item) → itemID, ...`
-Takes an ID, name or link and gives back the ID first, then other details. `nil` if the game doesn't recognize it. A **name** may only work if the game has already loaded that item.
+Takes an ID, name or link and gives back the ID first, then other details. `nil` if the game doesn't recognize it. A **name** only works if you've had the item in your bags or bank since logging in. An ID or link always works.
 
 ```lua
 local itemID = C_Item.GetItemInfoInstant("Linen Cloth")
@@ -761,7 +764,7 @@ local itemID = C_Item.GetItemInfoInstant("Linen Cloth")
 
 Store the ID in a `local` before passing it on, so the other details don't go along with it.
 
-**In the project:** Add Item and the CSV import.
+**In the project:** `findItemID` tries it first, and then looks through the remembered names.
 
 ### `C_Item.GetItemNameByID(itemID) → name or nil`
 Gives `nil` if the name hasn't loaded yet.
@@ -783,7 +786,7 @@ Do the math in copper, and only use this when you show it.
 
 It can also take a second number, the size of the coins. Normally you leave that out.
 
-**In the project:** the CSV import's price message, each row's cost and the total.
+**In the project:** each row's cost, the total and the price in the Buy popup.
 
 ### `GetMoney() → copper`
 How much money your character has, in copper.
@@ -849,7 +852,7 @@ The Auction House's own search bar.
 | `searchBar:SetSearchText(text)` | Fills in its text |
 | `searchBar:StartSearch()` | Does the same as clicking its Search button. It searches for whatever text is in the bar, so fill that in first |
 
-**In the project:** pressing Enter in `textEntryBox`. The results then reach `browseWatcher`, which remembers their names for the dropdown.
+**In the project:** pressing Enter in `textEntryBox`, which also adds the item to your list. The results then reach `browseWatcher`, which remembers their names for the dropdown.
 
 ### `C_AuctionHouse.GetBrowseResults() → list of results`
 The search results the Auction House has loaded so far. Each result has:
@@ -879,6 +882,7 @@ Tells you about one listing from the scan. The first listing is number 0, so the
 
 | Answer | What it is |
 |---|---|
+| 1st | The item's name. Sometimes it's empty, because the game hasn't loaded it yet |
 | 3rd | How many are in the listing |
 | 10th | The buyout for all of them, in copper. 0 means you can only bid |
 | 17th | The item ID |
@@ -935,6 +939,18 @@ table.insert(UISpecialFrames, "MyWindowName")
 ```
 
 **In the project:** `"CraftBasketFrame"`.
+
+### Prices from Auctionator
+Auctionator is another addon that saves Auction House prices, and it lets other addons read them. Its functions live in `Auctionator.API.v1`, and the first thing they want is your own addon's name.
+
+| Function | What it does |
+|---|---|
+| `GetAuctionPriceByItemID("YourAddon", itemID)` | Gives back the price for one in copper, or `nil` |
+| `RegisterForDBUpdate("YourAddon", yourFunction)` | Runs your function when Auctionator has new prices |
+
+Not everyone has it, so check that `Auctionator` exists first. `## OptionalDeps: Auctionator` in the `.toc` file makes it load before this addon, but doesn't require it.
+
+**In the project:** `getPrice` uses the price, and the list refreshes itself when new ones arrive.
 
 ---
 
