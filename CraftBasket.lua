@@ -292,17 +292,21 @@ local function addTyped ()
     end
     return itemID
 end
+-- Searches on the Auction House's own page
+local function searchAH (text)
+    local searchBar = AuctionHouseFrame and AuctionHouseFrame.SearchBar
+    if text ~= "" and searchBar then
+        searchBar:SetSearchText(text)
+        searchBar:StartSearch()
+    end
+end
 textEntryBox:SetScript("OnEnterPressed", function (self)
     local text = self:GetText()
     local itemID = text ~= "" and addTyped()
     if itemID then
         text = C_Item.GetItemNameByID(itemID) or text -- So an ID or a link searches by name
     end
-    local searchBar = AuctionHouseFrame.SearchBar
-    if text ~= "" and searchBar then
-        searchBar:SetSearchText(text)
-        searchBar:StartSearch()
-    end
+    searchAH(text)
     self:ClearFocus()
 end)
 
@@ -314,6 +318,7 @@ end)
 hooksecurefunc(ChatFrameUtil, "InsertLink", function (link)
         if textEntryBox:HasFocus() then
             textEntryBox:SetText(link)
+            searchAH(link:match("%[(.-)%]") or "") -- The name is between the [ ] in a link
         end
 end)
 
@@ -700,8 +705,9 @@ buyButton:SetScript("OnClick", function (self)
     local name = C_Item.GetItemNameByID(item.itemID) or item.itemID
     local thisBuy = {itemID = item.itemID, qty = item.qty, name = name}
     buying = thisBuy
-    buyButton:SetEnabled(false) -- Grey until this one is done
+    -- This has to come before the button changes, or the game blocks it
     C_AuctionHouse.StartCommoditiesPurchase(thisBuy.itemID, thisBuy.qty)
+    buyButton:SetEnabled(false) -- Grey until this one is done
     C_Timer.After(10, function ()
         if buying == thisBuy and not thisBuy.answered then
             skipItem("No answer for")

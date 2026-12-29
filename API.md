@@ -67,6 +67,7 @@ Anything you do *to* a frame, button, text box or string uses a colon.
 | `createMatchRow(index)` | Builds one clickable dropdown row, once. Clicking it adds the item and clears the search box | The row |
 | `showMatches()` | Shows up to 5 matches for the search box in the dropdown, or hides it if there are none | nothing |
 | `addTyped()` | Adds the item in the search box to the list, and clears the box | The item's ID, or `nil` if the game doesn't know it |
+| `searchAH(text)` | Searches for the text on the Auction House's own page. Pressing Enter and shift-clicking a link both use it | nothing |
 | `addItem(itemID, [qty])` | Adds an item, or raises its quantity if it's already there. `qty` is 1 if left out | nothing |
 | `removeItem(itemID)` | Takes an item off the list | nothing |
 | `setQty(itemID, qty)` | Sets an item's quantity, never below 1 | nothing |
@@ -894,7 +895,7 @@ Materials are bought in two steps, and the game only holds one purchase at a tim
 
 | Function | What it does |
 |---|---|
-| `C_AuctionHouse.StartCommoditiesPurchase(itemID, qty)` | Asks for the final price. It spends nothing, but it only works from a click |
+| `C_AuctionHouse.StartCommoditiesPurchase(itemID, qty)` | Asks for the final price. It spends nothing, but it only works from a click. Call it before you change the button, such as greying it out, or the game may block it |
 | `C_AuctionHouse.ConfirmCommoditiesPurchase(itemID, qty)` | Buys them. **This spends your gold** |
 | `C_AuctionHouse.CancelCommoditiesPurchase()` | Drops the purchase you started |
 
