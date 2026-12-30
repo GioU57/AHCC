@@ -55,21 +55,27 @@ Anything you do *to* a frame, button, text box or string uses a colon.
 | `findItemID(text)` | Finds the item for a typed ID, link or full name. It also checks the names in `CraftBasketDB.names` | The item's ID, or `nil` |
 | `rememberPrice(itemID, count, buyout)` | Works out the price for one, and stores it in `CraftBasketDB.prices` if it's the first or the lowest so far | nothing |
 | `readGroup(first, total)` | Reads up to 1,000 listings from a scan, starting at `first`. Then it reads the next group a moment later, or finishes | nothing |
+| `startScan(auto)` | Asks for every listing, unless you have Auctionator or it's been less than 15 minutes. With `auto` set to `true`, it doesn't print why it isn't scanning | nothing |
 | `finishScan()` | Counts the items that got a price, prints it and refreshes the list | nothing |
 | `getPrice(itemID)` | Finds the price for one: from Check Prices first, then Auctionator, then `CraftBasketDB.prices` | The price in copper, or `nil` |
 | `sendCheck()` | Asks the Auction House for the prices of only the items on your list | nothing |
 | `finishCheck()` | Stores what Check Prices found and refreshes the list | nothing |
 | `itemCost(item)` | Works out what one row costs: the price for one, times how many you need | The cost in copper, or `nil` if there's no price |
 | `listTotal()` | Adds up what the whole list costs | Two answers: the total, and how many items have no price |
+| `sortList(highFirst)` | Sorts the list by what each row costs, lowest first, or highest first if `highFirst` is `true`. Items without a price go last | nothing |
 | `showAge()` | Shows where the prices come from or how old they are, at the top right of the window | nothing |
 | `nextToBuy()` | Looks for the first item on your list that you haven't skipped | The item, or `nil` at the end of the list |
+| `startBuying(auto)` | Asks for the final price of the next item. Only works from a click. With `auto` set to `true`, the item is bought without a popup if the price is close to your list's | nothing |
 | `skipItem(reason)` | Prints why, remembers to pass over this item, cancels its purchase if the price hasn't come in yet, and calls `stopBuying` | nothing |
 | `findForSale()` | Asks how many of an item are for sale, when there weren't enough | nothing |
 | `readForSale()` | Counts those listings, so the next click on Buy Next buys what's there | nothing |
-| `stopBuying()` | Forgets which item you're buying, closes the popup and makes Buy Next work again | nothing |
+| `stopBuying()` | Forgets which item you're buying, closes the popup and makes the buy buttons work again. It also ends Buy All once nothing is left | nothing |
+| `readNamedList(line)` | Reads one named list from an Auctionator export, such as `consume^"mighty rage potion";;0;0;0;0;0;0;0;0;;#;;5^linen cloth` | Three answers: the list's name, its items, and the names it couldn't find |
+| `importNamedLists(lines)` | Puts each named list in Saved Lists, and asks first if a name is already used | nothing |
+| `saveImported(lists)` | Stores the imported lists in `CraftBasketDB.savedLists` and opens the Saved Lists tab so you can load them | nothing |
 | `findMatches(typed)` | Collects the remembered names that match the typed text | A list of `{itemID, name}`, empty if nothing is typed |
 | `createMatchRow(index)` | Builds one clickable dropdown row, once. Clicking it adds the item and clears the search box | The row |
-| `showMatches()` | Shows up to 5 matches for the search box in the dropdown, or hides it if there are none | nothing |
+| `showMatches()` | Shows up to 5 matches for the search box in the dropdown, makes it as wide as the longest name, or hides it if there are none | nothing |
 | `addTyped()` | Adds the item in the search box to the list, and clears the box | The item's ID, or `nil` if the game doesn't know it |
 | `searchAH(text)` | Searches for the text on the Auction House's own page. Pressing Enter and shift-clicking a link both use it | nothing |
 | `addItem(itemID, [qty])` | Adds an item, or raises its quantity if it's already there. `qty` is 1 if left out | nothing |
@@ -77,8 +83,11 @@ Anything you do *to* a frame, button, text box or string uses a colon.
 | `setQty(itemID, qty)` | Sets an item's quantity, never below 1 | nothing |
 | `copyList(list)` | Makes a separate copy of a list | The new list |
 | `saveList(name)` | Stores a copy of the current list under a name | nothing |
-| `loadList(name)` | Loads a saved list into the current one: swaps it in Replace mode, or adds the items to it in Add mode | nothing |
-| `deleteList(name)` | Removes a saved list | nothing |
+| `loadList(name)` | Replaces the current list with a copy of a saved one | nothing |
+| `exportText(listName)` | Writes a saved list as one line of text, the way Auctionator does | The text |
+| `showExport(names)` | Shows the export text for these saved lists, selected and ready to copy | nothing |
+| `closeExport()` | Closes the export text and shows the saved lists again | nothing |
+| `deleteList(name)` | Removes a saved list, and turns Auto off if it was the automatic one | nothing |
 | `createRow(index)` | Builds one empty row, once | The row |
 | `refreshList()` | Fills the rows in from the saved list, hides extra rows and shows the total | nothing |
 | `getSavedNames()` | Collects the names of the saved lists in alphabetical order | A numbered list of names |
@@ -347,14 +356,14 @@ table.remove(colors, 1)
 
 **In the project:** `removeItem`.
 
-### `table.sort(table)`
-Puts a numbered list in order. Changes the table you give it and returns nothing.
+### `table.sort(table, [comesFirst])`
+Puts a numbered list in order. `comesFirst` is your own function that gets two things from the list and gives back `true` if the first one goes before the second. Changes the table you give it and returns nothing.
 
 ```lua
 table.sort(colors)
 ```
 
-**In the project:** `getSavedNames`.
+**In the project:** `getSavedNames`, and `sortList` with its own function.
 
 ### Storing things by name
 Square brackets use whatever is **inside** the variable. A dot uses the word itself.
@@ -416,7 +425,7 @@ for word in ("one two three"):gmatch("%a+") do
 end
 ```
 
-**In the project:** the import uses `gmatch` to get each line, then `match` to get the name from it, and the amount if there is one. It reads `10,"Linen Cloth"` (an export, where 10 is the price), `10 Linen Cloth`, `10x Linen Cloth` and `Linen Cloth`.
+**In the project:** the import uses `gmatch` to get each line, then `match` to get the name from it, and the amount if there is one. It reads `10,"Linen Cloth"` (an export, where 10 is the price), `10 Linen Cloth`, `10x Linen Cloth` and `Linen Cloth`. A line with a `^` in it is a named list from Auctionator, and goes to `readNamedList`.
 
 ### `text:lower() → text in small letters`
 Gives back a new text and leaves the old one alone, so store the answer: `name = name:lower()`.
@@ -511,7 +520,7 @@ The spots are `TOPLEFT`, `TOP`, `TOPRIGHT`, `LEFT`, `CENTER`, `RIGHT`, `BOTTOMLE
 | Function | What it does | In the project |
 |---|---|---|
 | `frame:SetSize(width, height)` | Sets both. **Width first** | Buttons and rows |
-| `frame:SetWidth(width)` | Sets the width | `pasteBox` |
+| `frame:SetWidth(width)` | Sets the width | `pasteBox`, `dropdown` |
 | `frame:SetHeight(height)` | Sets the height | `importPanel`, `listContent` |
 | `frame:GetSize() → width, height` | Reads both | Matching the Auction House's height |
 | `label:GetStringWidth() → width` | How wide the text is | Sizing the Professions button |
@@ -635,7 +644,8 @@ button:HookScript("OnLeave", sayHi)
 | `"OnEnterPressed"` | The **Enter key**, in a text box | `row.qty`, `textEntryBox` |
 | `"OnTabPressed"` | The Tab key, in a text box | `row.qty` |
 | `"OnEscapePressed"` | The Escape key, in a text box | `row.qty`, `pasteBox` |
-| `"OnTextChanged"` | The text in a box changes, by typing or by `SetText` | `textEntryBox` |
+| `"OnTextChanged"` | The text in a box changes, by typing or by `SetText`. The second thing it gets is `true` only when you typed | `textEntryBox`, `pasteBox`, `row.qty` |
+| `"OnEditFocusGained"` and `"OnEditFocusLost"` | The cursor goes into a text box, or leaves it | `row.qty` |
 | `"OnReceiveDrag"` | Something is dropped on it | `textEntryBox` |
 | `"OnShow"` / `"OnHide"` | It appears or disappears | Following the Auction House |
 | `"OnDragStart"` / `"OnDragStop"` | Dragging starts or stops | Moving the window |
@@ -710,6 +720,7 @@ You make up the entry's name. The names inside it must match exactly, capitals i
 |---|---|
 | `OnAccept` | The function for Yes |
 | `OnCancel` | The function for No. It also runs when you press Escape |
+| `button3` and `OnAlt` | The text and the function for a third button |
 | `hideOnEscape = true` | Lets Escape close the popup |
 | `timeout = 0` | The popup never closes by itself |
 | `noCancelOnReuse = true` | Showing the popup again while it's open doesn't count as a No |
@@ -736,8 +747,10 @@ StaticPopup_Show("MYADDON_FEED", "a bone", "Rex")   -- Feed a bone to Rex?
 | Popup | Asks when |
 |---|---|
 | `CRAFTBASKET_DELETE_LIST` | Always, before deleting a saved list |
-| `CRAFTBASKET_REPLACE_LIST` | You load a list in Replace mode |
+| `CRAFTBASKET_REPLACE_LIST` | You load a list while your shopping list has items on it |
 | `CRAFTBASKET_OVERWRITE_LIST` | You save under a name that's already used |
+| `CRAFTBASKET_IMPORT_LISTS` | You import lists with names that are already used |
+| `CRAFTBASKET_BUY_ALL` | You click Buy All, before the first item |
 | `CRAFTBASKET_BUY_ITEM` | The final price came in and you have enough gold |
 | `CRAFTBASKET_SAVED_HELP` | The first time you open Saved Lists, or when you click See Tutorial Again. It only explains how loading works |
 
@@ -876,7 +889,7 @@ Asks the Auction House for every listing at once. It gives nothing back itself. 
 
 The game only allows this once every 15 minutes, and it doesn't tell you when you're too early.
 
-**In the project:** the Scan AH button. It checks how long ago your last scan was first, and tells you if you still have to wait.
+**In the project:** `startScan`. It runs when you open the Auction House without Auctionator, and when you click Scan AH. It checks how long ago your last scan was first, and the button tells you if you still have to wait.
 
 ### `C_AuctionHouse.GetNumReplicateItems() → number`
 How many listings that scan brought back.
@@ -901,14 +914,14 @@ Materials are bought in two steps, and the game only holds one purchase at a tim
 | Function | What it does |
 |---|---|
 | `C_AuctionHouse.StartCommoditiesPurchase(itemID, qty)` | Asks for the final price. It spends nothing, but it only works from a click. Call it before you change the button, such as greying it out, or the game may block it |
-| `C_AuctionHouse.ConfirmCommoditiesPurchase(itemID, qty)` | Buys them. **This spends your gold** |
+| `C_AuctionHouse.ConfirmCommoditiesPurchase(itemID, qty)` | Buys them. **This spends your gold**, and unlike starting, it doesn't need a click |
 | `C_AuctionHouse.CancelCommoditiesPurchase()` | Drops the purchase you started |
 
 None of them give anything back. The answers arrive as the `COMMODITY_...` events in section 12.
 
 The final price can be a lot higher than your list says. If it's more than one and a half times that, the popup adds a warning.
 
-**In the project:** Buy Next starts, Yes in the popup confirms, and `skipItem` cancels. If no price arrives within 10 seconds, the item is skipped. Once everything left has been skipped, Buy Next starts from the top of the list again. `skipItem` only cancels while the price hasn't come in yet. Cancelling after that can show "Internal auction error", so the offer is left to run out.
+**In the project:** Buy Next starts, and Yes in the popup confirms. No buys nothing and stays on the item, so you can change the amount and click Buy Next to try again. Skip calls `skipItem`, which moves on to the next item. Buy All asks once, then buys one item per click. It only shows the popup if an item has no price or costs over 1.5 times what your list says. If no price arrives within 10 seconds, the item is skipped. Once everything left has been skipped, Buy Next starts from the top of the list again. `skipItem` only cancels while the price hasn't come in yet. Cancelling after that can show "Internal auction error", so the offer is left to run out.
 
 ### Searching for certain items
 Both want **item keys**, which you make from an ID with `C_AuctionHouse.MakeItemKey(itemID)`, and a table that says how to sort.
@@ -995,6 +1008,7 @@ end
 |---|---|
 | `CraftBasketDB.list` | The current list. Each item has `itemID` and `qty` |
 | `CraftBasketDB.savedLists` | Saved lists, stored by name |
+| `CraftBasketDB.autoList` | The name of the list that loads when you open the Auction House, or `nil` if there isn't one |
 | `CraftBasketDB.names` | Names of items the addon has seen, stored by item ID. The dropdown searches these |
 | `CraftBasketDB.prices` | The lowest price for one of each item, in copper, stored by item ID |
 | `CraftBasketDB.scanTime` | When your last scan came in, in seconds. 0 if you haven't scanned yet |

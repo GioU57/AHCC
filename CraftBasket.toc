@@ -2,7 +2,7 @@
 ## Title: CraftBasket
 ## Notes: Build a crafting shopping list at the Auction House, see what it costs, and buy the materials one click at a time.
 ## Author: GioU57
-## Version: 1.1
+## Version: 1.2.1
 ## LoadSavedVariablesFirst: 1
 ## OptionalDeps: Auctionator
 ## SavedVariables: CraftBasketDB

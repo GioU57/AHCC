@@ -18,6 +18,7 @@ if not CraftBasketDB.scanTime then
 end
 local refreshList
 local refreshSavedLists
+local ShowTab
 local function findItem (itemID)
     for index, item in ipairs (CraftBasketDB.list) do
         if item.itemID == itemID then
@@ -120,22 +121,18 @@ local function saveList (name)
     CraftBasketDB.savedLists[name] = copyList(CraftBasketDB.list)
     refreshSavedLists()
 end
-local loadMode = "add"
 local function loadList (name)
     local saved = CraftBasketDB.savedLists[name]
     if saved then
-        if loadMode == "replace" then
-            CraftBasketDB.list = copyList(saved)
-            refreshList()
-        else
-            for index, item in ipairs(saved) do
-                addItem(item.itemID, item.qty)
-            end
-        end
+        CraftBasketDB.list = copyList(saved)
+        refreshList()
     end
 end
 local function deleteList (name)
     CraftBasketDB.savedLists[name] = nil
+    if CraftBasketDB.autoList == name then
+        CraftBasketDB.autoList = nil
+    end
     refreshSavedLists()
 end
 
@@ -196,19 +193,29 @@ end)
 local scanWait = 15 * 60 -- 15 minutes, in seconds
 -- Auctionator is another addon. If the player has it, its prices come first
 local auctionator = Auctionator and Auctionator.API and Auctionator.API.v1
-scanButton:SetScript("OnClick", function (self)
+-- auto is true when the Auction House opens. Then it stays quiet if there's no need to scan, or it's too early
+local function startScan (auto)
     if auctionator then
+        if auto then
+            return
+        end
         print("CraftBasket: No need to scan, Auctionator's scans already give you prices. For newer ones, click Check Prices")
         return
     end
     local wait = CraftBasketDB.scanTime + scanWait - GetServerTime()
     if wait > 0 then
+        if auto then
+            return
+        end
         print("CraftBasket: Minutes until you can scan again:", math.ceil(wait / 60))
         return
     end
     print("CraftBasket: Scanning, this can take a minute")
     scanWatcher:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
     C_AuctionHouse.ReplicateItems()
+end
+scanButton:SetScript("OnClick", function (self)
+    startScan(false)
 end)
 
 -- Check Prices asks about only the items on your list, so it has no 15 minute limit
@@ -300,9 +307,14 @@ importCSV:SetSize(24, 22)
 importCSV:SetPoint("LEFT", scanButton, "RIGHT", 4, 0)
 importCSV:SetText("^")
 
+local sortButton = CreateFrame("Button", nil, listPanel, "UIPanelButtonTemplate")
+sortButton:SetSize(50, 22)
+sortButton:SetPoint("RIGHT", checkButton, "LEFT", -4, 0)
+sortButton:SetText("Sort")
+
 local addItemButton = CreateFrame("Button", nil, listPanel, "UIPanelButtonTemplate")
 addItemButton:SetSize(70, 22)
-addItemButton:SetPoint("RIGHT", checkButton, "LEFT", -4, 0)
+addItemButton:SetPoint("RIGHT", sortButton, "LEFT", -4, 0)
 addItemButton:SetText("Add Item")
 
 local textEntryBox = CreateFrame("EditBox", nil, listPanel, "InputBoxTemplate")
@@ -313,7 +325,6 @@ textEntryBox:SetAutoFocus(false)
 
 local dropdown = CreateFrame("Frame", nil, listPanel, "InsetFrameTemplate")
 dropdown:SetPoint("TOPLEFT", textEntryBox, "BOTTOMLEFT", -5, -2)
-dropdown:SetPoint("TOPRIGHT", textEntryBox, "BOTTOMRIGHT", 0, -2)
 dropdown:SetHeight(120)
 dropdown:SetFrameStrata("DIALOG")
 dropdown:SetFixedFrameStrata(true) -- Keeps it in front when the main window changes layer
@@ -337,9 +348,24 @@ local function createMatchRow (index)
     row:SetHeight(22)
     row:SetPoint("TOPLEFT", dropdown, "TOPLEFT", 4, -5 - (index - 1) * 22)
     row:SetPoint("RIGHT", dropdown, "RIGHT", -4, 0)
+    row.icon = row:CreateTexture(nil, "ARTWORK")
+    row.icon:SetSize(18, 18)
+    row.icon:SetPoint("LEFT", row, "LEFT", 4, 0)
     row.name = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    row.name:SetPoint("LEFT", row, "LEFT", 5, 0)
+    row.name:SetPoint("LEFT", row.icon, "RIGHT", 6, 0)
     row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
+    row:SetScript("OnEnter", function (self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetItemByID(self.itemID)
+        GameTooltip:Show()
+    end)
+    local function hideTooltip (self)
+        if GameTooltip:IsOwned(self) then -- Leave other tooltips alone
+            GameTooltip:Hide()
+        end
+    end
+    row:SetScript("OnLeave", hideTooltip)
+    row:SetScript("OnHide", hideTooltip)
     row:SetScript("OnClick", function (self)
         addItem(row.itemID)
         textEntryBox:SetText("")
@@ -353,12 +379,19 @@ local function showMatches ()
     local matches = findMatches(textEntryBox:GetText())
     dropdown:SetShown(#matches > 0)
     local count = math.min(#matches, 5)
+    local widest = 0
     for index = 1, count do
         local row = matchRows[index] or createMatchRow(index)
         row.name:SetText(matches[index].name)
         row.itemID = matches[index].itemID
+        row.icon:SetTexture(C_Item.GetItemIconByID(row.itemID))
+        widest = math.max(widest, row.name:GetStringWidth())
         row:Show()
+        if GameTooltip:IsOwned(row) then
+            GameTooltip:SetItemByID(row.itemID) -- The row under the mouse has a new item now
+        end
     end
+    dropdown:SetWidth(widest + 46) -- 46 is the icon and the space around it
     for index = count + 1, #matchRows do
         matchRows[index]:Hide()
     end
@@ -433,22 +466,38 @@ local function createRow (index)
     row:SetSize(530, 24)
     row:SetPoint("TOPLEFT", listContent, "TOPLEFT", 0, -(index - 1) * 24)
     row.name = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    row.name:SetPoint("LEFT", row,"LEFT", 5, 0)
+    row.icon = row:CreateTexture(nil, "ARTWORK")
+    row.icon:SetSize(20, 20)
+    row.icon:SetPoint("LEFT", row, "LEFT", 5, 0)
+    row.name:SetPoint("LEFT", row.icon, "RIGHT", 6, 0)
     row.qty = CreateFrame("EditBox", nil, row, "InputBoxTemplate")
     row.qty:SetSize(36, 20)
     row.qty:SetPoint("RIGHT", row, "RIGHT", -180, 0)
     row.qty:SetAutoFocus(false)
     row.qty:SetNumeric(true)
-    row.qty:SetScript("OnEscapePressed", function (self)
+    row.qty:SetScript("OnTextChanged", function (self, userInput)
+        if userInput and self:GetNumber() > 0 then -- Only when you type, not when the addon fills it in
+            setQty(row.itemID, self:GetNumber())
+        end
+    end)
+    -- The game keeps the cursor in a text box when you click somewhere else, so watch for that click
+    row.qty:SetScript("OnEditFocusGained", function (self)
+        self:RegisterEvent("GLOBAL_MOUSE_DOWN")
+    end)
+    row.qty:SetScript("OnEvent", function (self, event)
+        if not self:IsMouseOver() then
+            self:ClearFocus()
+        end
+    end)
+    row.qty:SetScript("OnEditFocusLost", function (self)
+        self:UnregisterEvent("GLOBAL_MOUSE_DOWN")
+        self:SetText("") -- refreshList fills the amount back in, also if you left the box empty
         refreshList()
+    end)
+    row.qty:SetScript("OnEscapePressed", function (self)
         self:ClearFocus()
     end)
     local function saveAndNext (self)
-        if row.qty:GetNumber() > 0 then
-            setQty(row.itemID, row.qty:GetNumber())
-        else
-            refreshList()
-        end
         local nextRow = rows[index + 1]
         if nextRow and nextRow:IsShown() then
             nextRow.qty:SetFocus()
@@ -507,7 +556,7 @@ local function createRow (index)
     return row
 end
 local totalLabel = listPanel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-totalLabel:SetPoint("RIGHT", listPanel, "BOTTOMRIGHT", -100, 15)
+totalLabel:SetPoint("RIGHT", listPanel, "BOTTOMRIGHT", -160, 15)
 local ageLabel = mainFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 ageLabel:SetPoint("RIGHT", mainFrame, "TOPRIGHT", -30, -11)
 local function getPrice (itemID)
@@ -555,7 +604,10 @@ function refreshList ()
         rememberName(item.itemID) -- The name may not have been loaded yet when it was added
         local row = rows[index] or createRow(index)
         row.name:SetText(C_Item.GetItemNameByID(item.itemID) or item.itemID)
-        row.qty:SetText(item.qty)
+        row.icon:SetTexture(C_Item.GetItemIconByID(item.itemID))
+        if row.qty:GetNumber() ~= item.qty then -- Leave it alone while you type, or the cursor jumps
+            row.qty:SetText(item.qty)
+        end
         row.itemID = item.itemID
         local cost = itemCost(item)
         if cost then
@@ -581,6 +633,28 @@ function refreshList ()
     showAge()
 end
 refreshList()
+
+-- Sorts by the cost shown on each row. Items without a price always go last
+local function sortList (highFirst)
+    table.sort(CraftBasketDB.list, function (a, b)
+        local costA, costB = itemCost(a), itemCost(b)
+        if costA == costB then
+            return a.itemID < b.itemID -- Same cost, so keep them in a fixed order
+        elseif not costA or not costB then
+            return costA ~= nil
+        elseif highFirst then
+            return costA > costB
+        else
+            return costA < costB
+        end
+    end)
+    refreshList()
+end
+local sortHighFirst = false -- The first click puts the lowest cost at the top
+sortButton:SetScript("OnClick", function (self)
+    sortList(sortHighFirst)
+    sortHighFirst = not sortHighFirst -- The next click sorts the other way
+end)
 if auctionator then
     auctionator.RegisterForDBUpdate("CraftBasket", function ()
         checkedPrices = {} -- Auctionator has new prices, so use those
@@ -611,6 +685,13 @@ pasteBox:SetScript("OnEscapePressed", function (self)
 end)
 pasteBox:SetMultiLine(true)
 scrollWheel1:SetScrollChild(pasteBox)
+local pasteHint = scrollWheel1:CreateFontString(nil, "OVERLAY", "GameFontDisable")
+pasteHint:SetPoint("TOPLEFT", scrollWheel1, "TOPLEFT", 4, -2)
+pasteHint:SetJustifyH("LEFT")
+pasteHint:SetText("Import Auctionator export here\n\nClick the ^ button at the top right to hide this import panel")
+pasteBox:SetScript("OnTextChanged", function (self)
+    pasteHint:SetShown(self:GetText() == "") -- Only show the hint while the box is empty
+end)
 scrollWheel1:EnableMouse(true)
 scrollWheel1:SetScript("OnMouseDown", function (self)
     pasteBox:SetFocus()
@@ -627,27 +708,101 @@ importCSV:SetScript("OnClick", function (self)
     end
 end)
 
-importButton:SetScript("OnClick", function (self)
-    local text = pasteBox:GetText()
-    for line in text:gmatch("[^\r\n]+") do
-        -- An export line (10,"Linen Cloth") starts with the price. Any other line is a name, with or without an amount
-        local name = line:match('^%d+,"(.-)"') or line:match("^%s*(.-)%s*$")
-        local itemID = findItemID(name)
-        local qty = 1
-        if not itemID then
-            local amount, rest = name:match("^(%d+)%s*x?%s+(.+)$") -- 10 Linen Cloth, or 10x Linen Cloth
-            if amount then
-                qty = math.max(1, tonumber(amount))
-                name = rest
-                itemID = findItemID(name)
-            end
-        end
-        if itemID then
-            addItem(itemID, qty)
-        elseif name:match('^[^"]') then -- Leaves out empty lines and the export's header row
-            print("CraftBasket: Item was not found:", name)
+-- Reads one line of Auctionator's shopping list export: list name^item^item
+-- An item is just a name, or 14 parts with ; between them. The name is part 1 and the amount is part 14
+local function readNamedList (line)
+    local parts = {strsplit("^", line)}
+    local listName = strtrim(parts[1])
+    local items, places, missing = {}, {}, {}
+    for index = 2, #parts do
+        local fields = {strsplit(";", parts[index])}
+        local name = strtrim(fields[1]):gsub('^"(.*)"$', "%1") -- Quotes mean an exact search
+        local qty = math.max(1, tonumber(fields[14]) or 1)
+        local itemID = name ~= "" and findItemID(name)
+        if itemID and places[itemID] then -- It's in the list twice, so add the amounts together
+            items[places[itemID]].qty = items[places[itemID]].qty + qty
+        elseif itemID then
+            table.insert(items, {itemID = itemID, qty = qty})
+            places[itemID] = #items
+        elseif name ~= "" then
+            table.insert(missing, name)
         end
     end
+    return listName, items, missing
+end
+local function saveImported (lists)
+    for name, items in pairs(lists) do
+        CraftBasketDB.savedLists[name] = items
+        print("CraftBasket: Imported to Saved Lists:", name, "- items:", #items)
+    end
+    refreshSavedLists()
+    if next(lists) then
+        ShowTab(3) -- Go to Saved Lists, so you can see it and click Load
+    end
+end
+StaticPopupDialogs["CRAFTBASKET_IMPORT_LISTS"] = {
+    text = "You already have these saved lists:\n\n%s\n\nReplace them with the imported ones?",
+    button1 = "Yes",
+    button2 = "No",
+    timeout = 0,
+    hideOnEscape = true,
+    OnAccept = function (self, data)
+        saveImported(data)
+    end
+}
+local function importNamedLists (lines)
+    local newLists, usedLists, usedNames = {}, {}, {}
+    for index, line in ipairs(lines) do
+        local name, items, missing = readNamedList(line)
+        if #missing > 0 then
+            print("CraftBasket: Not found for", name .. ":", table.concat(missing, ", ") .. ". Search for them on the Auction House, then import again")
+        end
+        if name == "" then
+            print("CraftBasket: Left out a list with no name")
+        elseif #items == 0 then
+            print("CraftBasket: Nothing to import for", name)
+        elseif CraftBasketDB.savedLists[name] then
+            if not usedLists[name] then
+                table.insert(usedNames, name)
+            end
+            usedLists[name] = items
+        else
+            newLists[name] = items
+        end
+    end
+    saveImported(newLists)
+    if #usedNames > 0 then
+        StaticPopup_Show("CRAFTBASKET_IMPORT_LISTS", table.concat(usedNames, ", "), nil, usedLists)
+    end
+end
+
+importButton:SetScript("OnClick", function (self)
+    local text = pasteBox:GetText()
+    local namedLists = {}
+    for line in text:gmatch("[^\r\n]+") do
+        if line:find("^", 1, true) then -- Only named lists have a ^ in them
+            table.insert(namedLists, line)
+        else
+            -- An export line (10,"Linen Cloth") starts with the price. Any other line is a name, with or without an amount
+            local name = line:match('^%d+,"(.-)"') or line:match("^%s*(.-)%s*$")
+            local itemID = findItemID(name)
+            local qty = 1
+            if not itemID then
+                local amount, rest = name:match("^(%d+)%s*x?%s+(.+)$") -- 10 Linen Cloth, or 10x Linen Cloth
+                if amount then
+                    qty = math.max(1, tonumber(amount))
+                    name = rest
+                    itemID = findItemID(name)
+                end
+            end
+            if itemID then
+                addItem(itemID, qty)
+            elseif name:match('^[^"]') then -- Leaves out empty lines and the export's header row
+                print("CraftBasket: Item was not found:", name)
+            end
+        end
+    end
+    importNamedLists(namedLists)
 end)
 
 local professionPanel = CreateFrame("Frame", nil, mainFrame)
@@ -717,7 +872,7 @@ tabButton:SetPoint("CENTER",mainFrame, "TOP", 0,-11)
 tabButton:SetSize(160, 18)
 tabButton:SetText("Professions")
 
-local function ShowTab (tabNumber)
+function ShowTab (tabNumber)
     if tabNumber == 1 then
         listPanel:Show()
         professionPanel:Hide()
@@ -750,9 +905,9 @@ savedListsButton:SetText("Saved Lists")
 StaticPopupDialogs["CRAFTBASKET_SAVED_HELP"] = {
     text = "Saved Lists\n\n" ..
         "Save: type a name at the top and click Save to keep a copy of your shopping list.\n\n" ..
-        "Load: puts a saved list into your shopping list. The button at the bottom left picks how:\n\n" ..
-        "Loading: Add keeps what's on your list and adds the saved items to it.\n\n" ..
-        "Loading: Replace clears your list first, then loads the saved one.",
+        "Load: replaces your shopping list with the saved one. It asks first if your shopping list has items on it.\n\n" ..
+        "Auto: loads that list every time you open the Auction House, replacing what's on your shopping list. Click it again to turn it off.\n\n" ..
+        "Export: gives you text to copy, for Auctionator or for another CraftBasket player.",
     button1 = "Got it",
     timeout = 0,
     hideOnEscape = true
@@ -766,7 +921,7 @@ savedListsButton:SetScript("OnClick", function (self)
 end)
 
 local addViewedButton = CreateFrame("Button", nil, listPanel, "UIPanelButtonTemplate")
-addViewedButton:SetSize(130, 22)
+addViewedButton:SetSize(118, 22)
 addViewedButton:SetPoint("LEFT", savedListsButton, "RIGHT", 4, 0)
 addViewedButton:SetText("Add Viewed Item")
 addViewedButton:SetScript("OnClick", function (self)
@@ -783,12 +938,17 @@ end)
 local buying -- The item you're buying right now, or nil
 local skipped = {} -- Items Buy Next has passed over, stored by item ID
 local forSale = {} -- How many there are, if that's fewer than you need. Stored by item ID
+local buyAll -- While Buy All is running: the most each item may cost without asking, stored by item ID
 local skipItem
 
 local buyButton = CreateFrame("Button", nil, listPanel, "UIPanelButtonTemplate")
-buyButton:SetSize(90, 22)
+buyButton:SetSize(76, 22)
 buyButton:SetPoint("BOTTOMRIGHT", listPanel, "BOTTOMRIGHT", -4, 4)
 buyButton:SetText("Buy Next")
+local buyAllButton = CreateFrame("Button", nil, listPanel, "UIPanelButtonTemplate")
+buyAllButton:SetSize(70, 22)
+buyAllButton:SetPoint("RIGHT", buyButton, "LEFT", -4, 0)
+buyAllButton:SetText("Buy All")
 
 local function nextToBuy ()
     for index, item in ipairs(CraftBasketDB.list) do
@@ -800,9 +960,26 @@ end
 local function stopBuying ()
     buying = nil
     buyButton:SetEnabled(true)
+    buyAllButton:SetEnabled(true)
     StaticPopup_Hide("CRAFTBASKET_BUY_ITEM")
+    if buyAll and not nextToBuy() then
+        buyAll = nil
+        print("CraftBasket: Buy All is done. Items still on your list:", #CraftBasketDB.list)
+    end
+    if buyAll then
+        local left = 0
+        for index, item in ipairs(CraftBasketDB.list) do
+            if not skipped[item.itemID] then
+                left = left + 1
+            end
+        end
+        buyAllButton:SetText("Buy (" .. left .. ")") -- How many clicks are left
+    else
+        buyAllButton:SetText("Buy All")
+    end
 end
-buyButton:SetScript("OnClick", function (self)
+-- Only call this from a click. auto is true for Buy All, which doesn't ask about every item
+local function startBuying (auto)
     local item = nextToBuy()
     local fromTop = not item
     if fromTop then -- Everything left was skipped, so start from the top again
@@ -814,13 +991,15 @@ buyButton:SetScript("OnClick", function (self)
         return
     end
     local name = C_Item.GetItemNameByID(item.itemID) or item.itemID
-    local qty = math.min(item.qty, forSale[item.itemID] or item.qty)
+    local limit = forSale[item.itemID]
+    local qty = math.min(item.qty, limit or item.qty)
     forSale[item.itemID] = nil
-    local thisBuy = {itemID = item.itemID, qty = qty, name = name}
+    local thisBuy = {itemID = item.itemID, qty = qty, name = name, limit = limit, auto = auto}
     buying = thisBuy
     -- This has to come before the button changes, or the game blocks it
     C_AuctionHouse.StartCommoditiesPurchase(thisBuy.itemID, thisBuy.qty)
     buyButton:SetEnabled(false) -- Grey until this one is done
+    buyAllButton:SetEnabled(false)
     if fromTop and #CraftBasketDB.list > 1 then
         print("CraftBasket: Starting from the top of your list again")
     end
@@ -829,6 +1008,45 @@ buyButton:SetScript("OnClick", function (self)
             skipItem("No answer for")
         end
     end)
+end
+buyButton:SetScript("OnClick", function (self)
+    startBuying(false)
+end)
+
+StaticPopupDialogs["CRAFTBASKET_BUY_ALL"] = {
+    text = "Buy everything on your list for about %s?\n\n" ..
+        "The game allows one item per click, so Yes buys the first one. Then keep clicking the Buy button for the rest.\n\n" ..
+        "It only asks again if an item has no price, or costs over 1.5 times what your list says.",
+    button1 = "Yes",
+    button2 = "No",
+    timeout = 0,
+    hideOnEscape = true,
+    OnAccept = function (self)
+        if buying then
+            return
+        end
+        skipped = {}
+        buyAll = {}
+        for index, item in ipairs(CraftBasketDB.list) do
+            local cost = itemCost(item)
+            buyAll[item.itemID] = cost and cost * 1.5
+        end
+        startBuying(true)
+    end
+}
+buyAllButton:SetScript("OnClick", function (self)
+    if buyAll and nextToBuy() then
+        startBuying(true)
+    elseif #CraftBasketDB.list == 0 then
+        print("CraftBasket: Your list is empty")
+    else
+        local total, missing = listTotal()
+        local cost = C_CurrencyInfo.GetCoinTextureString(total)
+        if missing > 0 then
+            cost = cost .. " (plus " .. missing .. " without a price)"
+        end
+        StaticPopup_Show("CRAFTBASKET_BUY_ALL", cost)
+    end
 end)
 
 -- There weren't enough, so ask how many there are. The answer goes to readForSale
@@ -862,7 +1080,7 @@ local function readForSale ()
         skipItem("Couldn't buy")
     else
         forSale[buying.itemID] = count
-        print("CraftBasket: Only", count, "of", buying.qty, buying.name, "for sale. Click Buy Next to buy those")
+        print("CraftBasket: Only", count, "of", buying.qty, buying.name, "for sale. Click", buying.auto and "Buy" or "Buy Next", "to buy those")
         stopBuying()
     end
 end
@@ -883,6 +1101,9 @@ buyWatcher:SetScript("OnEvent", function (self, event, priceOne, priceTwo)
             readForSale()
         end
     elseif event == "COMMODITY_PRICE_UPDATED" then
+        if buying.confirmed then
+            return -- Already being bought
+        end
         buying.answered = true
         if priceTwo > GetMoney() then
             skipItem("Not enough gold for purchase")
@@ -891,7 +1112,19 @@ buyWatcher:SetScript("OnEvent", function (self, event, priceOne, priceTwo)
         local what = buying.qty .. " " .. buying.name
         local cost = C_CurrencyInfo.GetCoinTextureString(priceTwo) .. "?"
         local price = getPrice(buying.itemID)
-        if price and priceTwo > price * buying.qty * 1.5 then -- Half as much again, or more
+        local tooMuch = price and priceTwo > price * buying.qty * 1.5 -- Half as much again, or more
+        local most = buyAll and buyAll[buying.itemID] -- What you said yes to in Buy All
+        if buying.auto and most and priceTwo <= most and not tooMuch then
+            local thisBuy = buying
+            thisBuy.confirmed = true
+            C_Timer.After(0.5, function () -- The Auction House needs a moment between the two steps
+                if buying == thisBuy and AuctionHouseFrame:IsShown() then
+                    C_AuctionHouse.ConfirmCommoditiesPurchase(thisBuy.itemID, thisBuy.qty)
+                end
+            end)
+            return
+        end
+        if tooMuch then
             cost = cost .. "\n\n|cffff4040Careful, that's a lot more than your list says:|r " .. C_CurrencyInfo.GetCoinTextureString(price * buying.qty)
         end
         StaticPopup_Show("CRAFTBASKET_BUY_ITEM", what, cost)
@@ -918,6 +1151,7 @@ StaticPopupDialogs["CRAFTBASKET_BUY_ITEM"] = {
     text = "Buy %s for %s", -- The question mark comes with the price, so a warning can go after it
     button1 = "Yes",
     button2 = "No",
+    button3 = "Skip",
     timeout = 0,
     hideOnEscape = true,
     noCancelOnReuse = true,
@@ -925,8 +1159,14 @@ StaticPopupDialogs["CRAFTBASKET_BUY_ITEM"] = {
         buying.confirmed = true
         C_AuctionHouse.ConfirmCommoditiesPurchase(buying.itemID, buying.qty)
     end,
-    OnCancel = function (self)
-        skipItem("Skipped Item")
+    OnCancel = function (self) -- No stays on this item, so Buy Next asks for it again
+        print("CraftBasket: Still on", buying.name .. ". Change the amount if you want, then click Buy Next to try again")
+        forSale[buying.itemID] = buying.limit -- Still only this many for sale
+        buyAll = nil -- No also ends Buy All
+        stopBuying()
+    end,
+    OnAlt = function (self) -- The third button, Skip
+        skipItem("Skipped")
     end
 }
 
@@ -943,20 +1183,6 @@ local savedBox = CreateFrame("Frame", nil, savedPanel, "InsetFrameTemplate")
 savedBox:SetPoint("TOPLEFT", savedPanel, "TOPLEFT", 4, -30)
 savedBox:SetPoint("BOTTOMRIGHT", savedPanel, "BOTTOMRIGHT", -4, 30)
 
-local loadModeButton = CreateFrame("Button", nil, savedPanel, "UIPanelButtonTemplate")
-loadModeButton:SetSize(130, 22)
-loadModeButton:SetPoint("BOTTOMLEFT", savedPanel, "BOTTOMLEFT", 4, 4)
-loadModeButton:SetText("Loading: Add")
-loadModeButton:SetScript("OnClick", function (self)
-    if loadMode == "add" then
-        loadMode = "replace"
-        self:SetText("Loading: Replace")
-    else
-        loadMode = "add"
-        self:SetText("Loading: Add")
-    end
-end)
-
 local tutorialButton = CreateFrame("Button", nil, savedPanel, "UIPanelButtonTemplate")
 tutorialButton:SetSize(150, 22)
 tutorialButton:SetPoint("BOTTOMRIGHT", savedPanel, "BOTTOMRIGHT", -4, 4)
@@ -970,8 +1196,59 @@ savedScrollFrame:SetPoint("TOPLEFT", savedBox, "TOPLEFT", 3, -6)
 savedScrollFrame:SetPoint("BOTTOMRIGHT", savedBox, "BOTTOMRIGHT", -31, 6)
 
 local savedContent = CreateFrame("Frame", nil, savedScrollFrame)
-savedContent:SetSize(400, 1)
+savedContent:SetSize(530, 1)
 savedScrollFrame:SetScrollChild(savedContent)
+
+-- Exporting. The game doesn't let addons copy text for you, so this shows it selected, ready for Ctrl+C
+local exportPanel = CreateFrame("Frame", nil, savedPanel, "InsetFrameTemplate")
+exportPanel:SetAllPoints(savedBox) -- It takes the place of the saved lists
+exportPanel:Hide()
+local exportLabel = exportPanel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+exportLabel:SetPoint("TOPLEFT", exportPanel, "TOPLEFT", 8, -10)
+exportLabel:SetText("Press Ctrl+C to copy")
+local exportDone = CreateFrame("Button", nil, exportPanel, "UIPanelButtonTemplate")
+exportDone:SetSize(60, 22)
+exportDone:SetPoint("TOPRIGHT", exportPanel, "TOPRIGHT", -6, -6)
+exportDone:SetText("Done")
+local exportScroll = CreateFrame("ScrollFrame", nil, exportPanel, "UIPanelScrollFrameTemplate")
+exportScroll:SetPoint("TOPLEFT", exportPanel, "TOPLEFT", 8, -34)
+exportScroll:SetPoint("BOTTOMRIGHT", exportPanel, "BOTTOMRIGHT", -31, 6)
+local exportBox = CreateFrame("EditBox", nil, exportScroll)
+exportBox:SetFontObject("ChatFontNormal")
+exportBox:SetAutoFocus(false)
+exportBox:SetWidth(520)
+exportBox:SetMultiLine(true)
+exportScroll:SetScrollChild(exportBox)
+
+local function closeExport ()
+    exportBox:ClearFocus()
+    exportPanel:Hide()
+    savedBox:Show()
+end
+exportDone:SetScript("OnClick", closeExport)
+exportBox:SetScript("OnEscapePressed", closeExport)
+savedPanel:SetScript("OnHide", closeExport)
+
+-- Writes a saved list the way Auctionator does, so readNamedList and Auctionator can both read it
+local function exportText (listName)
+    local text = listName:gsub("%^", " ") -- A ^ would look like the start of an item
+    for index, item in ipairs(CraftBasketDB.savedLists[listName]) do
+        local name = C_Item.GetItemNameByID(item.itemID) or CraftBasketDB.names[item.itemID] or item.itemID
+        text = text .. '^"' .. name .. '";;0;0;0;0;0;0;0;0;;#;;' .. item.qty
+    end
+    return text
+end
+local function showExport (names)
+    local lines = {}
+    for index, name in ipairs(names) do
+        table.insert(lines, exportText(name))
+    end
+    savedBox:Hide()
+    exportPanel:Show()
+    exportBox:SetText(table.concat(lines, "\n"))
+    exportBox:SetFocus()
+    exportBox:HighlightText()
+end
 
 StaticPopupDialogs["CRAFTBASKET_DELETE_LIST"] = {
     text  = "Would you like to delete the current list: %s",
@@ -1000,7 +1277,7 @@ StaticPopupDialogs["CRAFTBASKET_REPLACE_LIST"] = {
 local savedRows = {}
 local function createSavedRow (index)
     local row = CreateFrame("Frame", nil, savedContent)
-    row:SetSize(400, 24)
+    row:SetSize(530, 24)
     row:SetPoint("TOPLEFT", savedContent, "TOPLEFT", 0, -(index - 1) * 24)
     row.name = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     row.name:SetPoint("LEFT", row, "LEFT", 5, 0)
@@ -1018,13 +1295,36 @@ local function createSavedRow (index)
     row.load:SetPoint("RIGHT", row.delete, "LEFT", -4, 0)
     row.load:SetText("Load")
     row.load:SetScript("OnClick", function (self)
-        if loadMode == "replace" then
+        if #CraftBasketDB.list > 0 then -- Ask first if you'd lose what's on your list
             StaticPopup_Show("CRAFTBASKET_REPLACE_LIST", row.listName, nil, row.listName)
         else
             loadList(row.listName)
             ShowTab(1)
         end
     end)
+
+    row.export = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+    row.export:SetSize(60, 20)
+    row.export:SetPoint("RIGHT", row.load, "LEFT", -4, 0)
+    row.export:SetText("Export")
+    row.export:SetScript("OnClick", function (self)
+        showExport({row.listName})
+    end)
+
+    row.auto = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+    row.auto:SetSize(76, 20)
+    row.auto:SetPoint("RIGHT", row.export, "LEFT", -4, 0)
+    row.auto:SetScript("OnClick", function (self)
+        if CraftBasketDB.autoList == row.listName then
+            CraftBasketDB.autoList = nil
+        else
+            CraftBasketDB.autoList = row.listName -- Only one list can be the automatic one
+        end
+        refreshSavedLists()
+    end)
+    row.name:SetPoint("RIGHT", row.auto, "LEFT", -6, 0) -- Cuts off long names before the buttons
+    row.name:SetJustifyH("LEFT")
+    row.name:SetWordWrap(false)
 
     savedRows[index] = row
     return row
@@ -1045,6 +1345,7 @@ function refreshSavedLists ()
         local row = savedRows[index] or createSavedRow(index)
         row.name:SetText(name)
         row.listName = name
+        row.auto:SetText(CraftBasketDB.autoList == name and "Auto: On" or "Auto: Off")
         row:Show()
     end
     for index = #names + 1, #savedRows do
@@ -1053,6 +1354,19 @@ function refreshSavedLists ()
     savedContent:SetHeight(math.max(1, #names * 24))
 end
 refreshSavedLists()
+
+local exportAllButton = CreateFrame("Button", nil, savedPanel, "UIPanelButtonTemplate")
+exportAllButton:SetSize(90, 22)
+exportAllButton:SetPoint("BOTTOMLEFT", savedPanel, "BOTTOMLEFT", 4, 4)
+exportAllButton:SetText("Export All")
+exportAllButton:SetScript("OnClick", function (self)
+    local names = getSavedNames()
+    if #names == 0 then
+        print("CraftBasket: You have no saved lists to export")
+    else
+        showExport(names)
+    end
+end)
 
 local function AttachToAH ()
     mainFrame:SetParent(AuctionHouseFrame)
@@ -1064,14 +1378,24 @@ local function AttachToAH ()
     AuctionHouseFrame:HookScript("OnShow", function (self)
         mainFrame:ClearAllPoints()
         mainFrame:SetPoint("TOPLEFT", AuctionHouseFrame, "TOPRIGHT", 4, 0)
+        buyAll = nil
         stopBuying() -- In case the last purchase never got an answer
         skipped = {}
+        if CraftBasketDB.autoList then
+            loadList(CraftBasketDB.autoList)
+        end
         refreshList() -- Show the newest prices
         ShowTab(1)
         mainFrame:Show()
+        C_Timer.After(1, function () -- Give the Auction House a moment to get ready
+            if AuctionHouseFrame:IsShown() then
+                startScan(true)
+            end
+        end)
     end)
     AuctionHouseFrame:HookScript("OnHide", function (self)
         StaticPopup_Hide("CRAFTBASKET_BUY_ITEM")
+        StaticPopup_Hide("CRAFTBASKET_BUY_ALL")
         mainFrame:Hide()
     end)
 end
