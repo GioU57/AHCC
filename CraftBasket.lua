@@ -1527,11 +1527,12 @@ local function detectPlayerSpecPresets (classToken)
     return nil, nil
 end
 
-local function importConsumablePresets (classToken, allowedNames)
+local function importConsumablePresets (classToken, allowedNames, setAuto)
     if not ns.ConsumablePresets then
         return
     end
     local count = 0
+    local firstImportedName = nil
     local classes = {}
     if classToken and ns.ConsumablePresets[classToken] then
         table.insert(classes, classToken)
@@ -1545,6 +1546,9 @@ local function importConsumablePresets (classToken, allowedNames)
         for _, preset in ipairs(ns.ConsumablePresets[cls]) do
             if not allowedNames or allowedNames[preset.name] then
                 CraftBasketDB.savedLists[preset.name] = copyList(preset.items)
+                if not firstImportedName then
+                    firstImportedName = preset.name
+                end
                 for _, item in ipairs(preset.items) do
                     rememberName(item.itemID)
                     if not CraftBasketDB.names[item.itemID] and ns.ConsumablePresetNames and ns.ConsumablePresetNames[item.itemID] then
@@ -1555,8 +1559,14 @@ local function importConsumablePresets (classToken, allowedNames)
             end
         end
     end
+    if setAuto and firstImportedName and (allowedNames or count == 1) then
+        CraftBasketDB.autoList = firstImportedName
+    end
     refreshSavedLists()
     print("CraftBasket: Imported " .. count .. " consumable list(s) into Saved Lists.")
+    if setAuto and CraftBasketDB.autoList and CraftBasketDB.autoList == firstImportedName then
+        print("CraftBasket: Auto-load enabled for " .. firstImportedName .. " when opening the Auction House.")
+    end
 end
 
 StaticPopupDialogs["CRAFTBASKET_CONSUMABLE_PRESETS"] = {
@@ -1569,14 +1579,14 @@ StaticPopupDialogs["CRAFTBASKET_CONSUMABLE_PRESETS"] = {
     hideOnEscape = true,
     OnAccept = function (self, data)
         CraftBasketDB.promptedChars[data.charKey] = true
-        importConsumablePresets(data.classToken, data.allowedNames)
+        importConsumablePresets(data.classToken, data.allowedNames, true)
     end,
     OnCancel = function (self, data)
         CraftBasketDB.promptedChars[data.charKey] = true
     end,
     OnAlt = function (self, data)
         CraftBasketDB.promptedChars[data.charKey] = true
-        importConsumablePresets(nil, nil)
+        importConsumablePresets(nil, nil, false)
     end,
 }
 

@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.3.1
+
+### New
+- **First-login consumable presets popup:** the first time you log into a character, CraftBasket asks if you would like to import predetermined consumable lists (based on `wowsims/forever`) into your Saved Lists.
+- **Auto-load on AH open:** accepting your spec's list automatically enables **Auto** for it so it loads whenever you open the Auction House.
+- **Spec detection:** checks your talent trees and selects your spec if you have at least 21 points in a tree or its final-tier (capstone) talent, offering **My Spec** (or **My Class** if no tree qualifies yet), **All Classes**, or **No**.
+- **Predetermined AH consumable lists** for all 9 classes and 18 specs (96 unique Auction House items with pre-cached names), including budget/alternative tiers for each buff slot and Blasted Lands quest turn-in items (`Snickerfang Jowl`, `Blasted Boar Lung`, `Scorpok Pincer`, `Basilisk Brain`, `Vulture Gizzard`):
+  - **Druid:** Balance, Feral Bear, Feral Cat, Restoration
+  - **Hunter:** DPS
+  - **Mage:** DPS
+  - **Paladin:** Holy, Protection, Retribution
+  - **Priest:** DPS (Shadow), Healer
+  - **Rogue:** DPS
+  - **Shaman:** Elemental, Enhancement, Restoration
+  - **Warlock:** DPS
+  - **Warrior:** DPS, Protection
+
 ## 1.2.1
 
 ### New
