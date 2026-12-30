@@ -1,3 +1,5 @@
+local _, ns = ...
+
 if not CraftBasketDB then
     CraftBasketDB = {}
 end
@@ -15,6 +17,9 @@ if not CraftBasketDB.prices then
 end
 if not CraftBasketDB.scanTime then
     CraftBasketDB.scanTime = 0
+end
+if not CraftBasketDB.promptedChars then
+    CraftBasketDB.promptedChars = {}
 end
 local refreshList
 local refreshSavedLists
@@ -1430,3 +1435,186 @@ SlashCmdList["CRAFTBASKET"] = function ()
 end
 
 table.insert(UISpecialFrames, "CraftBasketFrame")
+
+local function hasCapstoneTalent (tabIndex)
+    if not GetNumTalents or not GetTalentInfo then
+        return false
+    end
+    local numTalents = GetNumTalents(tabIndex)
+    if not numTalents or numTalents == 0 then
+        return false
+    end
+    local maxTier = 0
+    for j = 1, numTalents do
+        local _, _, tier = GetTalentInfo(tabIndex, j)
+        if type(tier) == "number" and tier > maxTier then
+            maxTier = tier
+        end
+    end
+    if maxTier == 0 then
+        return false
+    end
+    for j = 1, numTalents do
+        local _, _, tier, _, rank = GetTalentInfo(tabIndex, j)
+        if tier == maxTier and type(rank) == "number" and rank > 0 then
+            return true
+        end
+    end
+    return false
+end
+
+local function detectPlayerSpecPresets (classToken)
+    local tabMap = ns.SpecTabToPresets and ns.SpecTabToPresets[classToken]
+    if not tabMap then
+        return nil, nil
+    end
+
+    local bestTab, bestName, bestPoints = nil, nil, -1
+    if GetNumTalentTabs and GetTalentTabInfo then
+        for i = 1, GetNumTalentTabs() do
+            local a, b, c, _, e = GetTalentTabInfo(i)
+            local tabName, pointsSpent
+            if type(a) == "number" then
+                tabName = b
+                pointsSpent = e
+            else
+                tabName = a
+                pointsSpent = c
+            end
+            if type(pointsSpent) == "number" and (pointsSpent >= 21 or hasCapstoneTalent(i)) then
+                if pointsSpent > bestPoints then
+                    bestPoints = pointsSpent
+                    bestTab = i
+                    bestName = tabName
+                end
+            end
+        end
+    end
+
+    if not bestTab and (C_SpecializationInfo and C_SpecializationInfo.GetSpecialization or GetSpecialization) then
+        local specIndex = C_SpecializationInfo and C_SpecializationInfo.GetSpecialization and C_SpecializationInfo.GetSpecialization() or GetSpecialization()
+        if specIndex and specIndex >= 1 and specIndex <= 4 then
+            if classToken == "DRUID" then
+                if specIndex == 1 then
+                    bestTab, bestName = 1, "Balance"
+                elseif specIndex == 2 then
+                    return "Feral Cat", { ["Druid - Feral Cat"] = true }
+                elseif specIndex == 3 then
+                    return "Feral Bear", { ["Druid - Feral Bear"] = true }
+                elseif specIndex == 4 then
+                    bestTab, bestName = 3, "Restoration"
+                end
+            else
+                bestTab = specIndex
+                if C_SpecializationInfo and C_SpecializationInfo.GetSpecializationInfo then
+                    local _, sName = C_SpecializationInfo.GetSpecializationInfo(specIndex)
+                    bestName = sName
+                elseif GetSpecializationInfo then
+                    local _, sName = GetSpecializationInfo(specIndex)
+                    bestName = sName
+                end
+            end
+        end
+    end
+
+    if bestTab and tabMap[bestTab] then
+        local allowed = {}
+        for _, presetName in ipairs(tabMap[bestTab]) do
+            allowed[presetName] = true
+        end
+        return bestName, allowed
+    end
+    return nil, nil
+end
+
+local function importConsumablePresets (classToken, allowedNames)
+    if not ns.ConsumablePresets then
+        return
+    end
+    local count = 0
+    local classes = {}
+    if classToken and ns.ConsumablePresets[classToken] then
+        table.insert(classes, classToken)
+    else
+        for cls in pairs(ns.ConsumablePresets) do
+            table.insert(classes, cls)
+        end
+        table.sort(classes)
+    end
+    for _, cls in ipairs(classes) do
+        for _, preset in ipairs(ns.ConsumablePresets[cls]) do
+            if not allowedNames or allowedNames[preset.name] then
+                CraftBasketDB.savedLists[preset.name] = copyList(preset.items)
+                for _, item in ipairs(preset.items) do
+                    rememberName(item.itemID)
+                    if not CraftBasketDB.names[item.itemID] and ns.ConsumablePresetNames and ns.ConsumablePresetNames[item.itemID] then
+                        CraftBasketDB.names[item.itemID] = ns.ConsumablePresetNames[item.itemID]
+                    end
+                end
+                count = count + 1
+            end
+        end
+    end
+    refreshSavedLists()
+    print("CraftBasket: Imported " .. count .. " consumable list(s) into Saved Lists.")
+end
+
+StaticPopupDialogs["CRAFTBASKET_CONSUMABLE_PRESETS"] = {
+    text = "Welcome to CraftBasket!\n\nWould you like to use predetermined %s consumable lists (from wowsims/forever) in your Saved Lists?",
+    button1 = "My Spec",
+    button2 = "No",
+    button3 = "All Classes",
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    OnAccept = function (self, data)
+        CraftBasketDB.promptedChars[data.charKey] = true
+        importConsumablePresets(data.classToken, data.allowedNames)
+    end,
+    OnCancel = function (self, data)
+        CraftBasketDB.promptedChars[data.charKey] = true
+    end,
+    OnAlt = function (self, data)
+        CraftBasketDB.promptedChars[data.charKey] = true
+        importConsumablePresets(nil, nil)
+    end,
+}
+
+local loginWatcher = CreateFrame("Frame")
+loginWatcher:RegisterEvent("PLAYER_ENTERING_WORLD")
+loginWatcher:SetScript("OnEvent", function (self)
+    self:UnregisterEvent("PLAYER_ENTERING_WORLD")
+    if not CraftBasketDB.promptedChars then
+        CraftBasketDB.promptedChars = {}
+    end
+    local name = UnitName("player")
+    local realm = GetRealmName()
+    if not name or not realm then
+        return
+    end
+    local charKey = name .. "-" .. realm
+    if CraftBasketDB.promptedChars[charKey] then
+        return
+    end
+    local localizedClass, classToken = UnitClass("player")
+    if not classToken or not ns.ConsumablePresets or not ns.ConsumablePresets[classToken] then
+        return
+    end
+    C_Timer.After(1, function ()
+        if not CraftBasketDB.promptedChars[charKey] then
+            local specName, allowedNames = detectPlayerSpecPresets(classToken)
+            local label = localizedClass or classToken
+            if specName and allowedNames then
+                label = label .. " (" .. specName .. ")"
+                StaticPopupDialogs["CRAFTBASKET_CONSUMABLE_PRESETS"].button1 = "My Spec"
+            else
+                StaticPopupDialogs["CRAFTBASKET_CONSUMABLE_PRESETS"].button1 = "My Class"
+            end
+            StaticPopup_Show("CRAFTBASKET_CONSUMABLE_PRESETS", label, nil, {
+                charKey = charKey,
+                classToken = classToken,
+                allowedNames = allowedNames,
+            })
+        end
+    end)
+end)

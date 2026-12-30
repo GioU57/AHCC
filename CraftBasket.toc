@@ -7,4 +7,5 @@
 ## OptionalDeps: Auctionator
 ## SavedVariables: CraftBasketDB
 
+ConsumablePresets.lua
 CraftBasket.lua
