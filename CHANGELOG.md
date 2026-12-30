@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.4
+
+### Changed
+- **Modern Dark-Slate UI Redesign:** Replaced the default Blizzard frame and bevel buttons with a sleek dark-slate (`#14161D`) and gold-accent (`#E5B84B`) interface using `BackdropTemplate`.
+- **AH-Matched Sizing:** Sized to match the Auction House height at a balanced width (`~520px`), docked cleanly to the right of `AuctionHouseFrame`.
+- **Segmented Tabs & Header:** Added a compact header bar with version badge, price age status, and close button, plus underline-style **Shopping List**, **Saved Lists**, and **Professions** tabs.
+- **Improved Shopping List Rows & Footer:** Added cropped 22×22 icons with quality-colored borders and item names, alternating row stripes, hover highlights, a compact `- [qty] +` stepper, crisp shadowless text on gold primary buttons, and a sticky footer with `Total:`, `Buy All`, and `Buy Next`.
+- **Collapsible Import Panel:** Starts collapsed by default so the shopping list uses the full window height until you click **Import**.
+
+## 1.3.2
+
+### Changed
+- Added **Dense Weightstone** (+8 weapon damage for blunt weapons) alongside **Elemental Sharpening Stone** and **Dense Sharpening Stone** for *Warrior - DPS*, *Paladin - Retribution*, *Rogue - DPS*, and *Shaman - Enhancement*.
+
 ## 1.3.1
 
 ### New

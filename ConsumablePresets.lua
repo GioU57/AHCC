@@ -278,6 +278,7 @@ ns.ConsumablePresets = {
                 { itemID = 250351, qty = 1 }, -- Elixir of the Grizzly
                 { itemID = 18262, qty = 1 }, -- Elemental Sharpening Stone
                 { itemID = 12404, qty = 1 }, -- Dense Sharpening Stone
+                { itemID = 12643, qty = 1 }, -- Dense Weightstone
                 { itemID = 20750, qty = 1 }, -- Wizard Oil
                 { itemID = 250937, qty = 1 }, -- Major Spellblasting Potion
                 { itemID = 250936, qty = 1 }, -- Superior Spellblasting Potion
@@ -371,6 +372,7 @@ ns.ConsumablePresets = {
                 { itemID = 246948, qty = 1 }, -- Distilled Firewater
                 { itemID = 18262, qty = 1 }, -- Elemental Sharpening Stone
                 { itemID = 12404, qty = 1 }, -- Dense Sharpening Stone
+                { itemID = 12643, qty = 1 }, -- Dense Weightstone
                 { itemID = 250943, qty = 1 }, -- Major Frenzy Potion
                 { itemID = 250942, qty = 1 }, -- Superior Frenzy Potion
                 { itemID = 8393, qty = 1 }, -- Scorpok Pincer
@@ -422,6 +424,7 @@ ns.ConsumablePresets = {
                 { itemID = 13454, qty = 1 }, -- Greater Arcane Elixir
                 { itemID = 18262, qty = 1 }, -- Elemental Sharpening Stone
                 { itemID = 12404, qty = 1 }, -- Dense Sharpening Stone
+                { itemID = 12643, qty = 1 }, -- Dense Weightstone
                 { itemID = 20750, qty = 1 }, -- Wizard Oil
                 { itemID = 1072, qty = 1 }, -- Full Moonshine
                 { itemID = 13444, qty = 1 }, -- Major Mana Potion
@@ -513,6 +516,7 @@ ns.ConsumablePresets = {
                 { itemID = 246948, qty = 1 }, -- Distilled Firewater
                 { itemID = 18262, qty = 1 }, -- Elemental Sharpening Stone
                 { itemID = 12404, qty = 1 }, -- Dense Sharpening Stone
+                { itemID = 12643, qty = 1 }, -- Dense Weightstone
                 { itemID = 13442, qty = 1 }, -- Mighty Rage Potion
                 { itemID = 250943, qty = 1 }, -- Major Frenzy Potion
                 { itemID = 260814, qty = 1 }, -- SAF-T Clever Dynamite
