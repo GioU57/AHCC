@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.2
+
+### New
+- **Classic / Modern UI Toggle:** Added an option to switch between the Modern dark-slate UI and the Classic Blizzard frame UI (`CraftBasketDB.uiTheme`).
+- Toggle anytime via the **Theme: Modern / Classic** button on the **Saved Lists** tab, or with `/cbasket theme`, `/cbasket classic`, or `/cbasket modern` (prompts to reload the UI).
+
 ## 1.4.1
 
 ### Fixed

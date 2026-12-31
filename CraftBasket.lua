@@ -21,6 +21,10 @@ end
 if not CraftBasketDB.promptedChars then
     CraftBasketDB.promptedChars = {}
 end
+if not CraftBasketDB.uiTheme then
+    CraftBasketDB.uiTheme = "modern"
+end
+local isClassic = (CraftBasketDB.uiTheme == "classic")
 local refreshList
 local refreshSavedLists
 local ShowTab
@@ -142,7 +146,33 @@ local function deleteList (name)
 end
 
 
+StaticPopupDialogs["CRAFTBASKET_RELOAD_THEME"] = {
+    text = "Reload UI to switch CraftBasket to the %s theme?",
+    button1 = "Reload Now",
+    button2 = "Later",
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    OnAccept = function ()
+        ReloadUI()
+    end,
+}
+
+local function switchTheme (targetTheme)
+    local nextTheme = targetTheme or (CraftBasketDB.uiTheme == "classic" and "modern" or "classic")
+    if nextTheme ~= "classic" and nextTheme ~= "modern" then
+        return
+    end
+    CraftBasketDB.uiTheme = nextTheme
+    local label = nextTheme == "classic" and "Classic" or "Modern"
+    print("CraftBasket: Theme set to " .. label .. ". Reload UI to apply.")
+    StaticPopup_Show("CRAFTBASKET_RELOAD_THEME", label)
+end
+
 local function applyBackdrop (frame, bgR, bgG, bgB, bgA, borderR, borderG, borderB, borderA)
+    if not frame.SetBackdrop then
+        return
+    end
     frame:SetBackdrop({
         bgFile = "Interface\\Buttons\\WHITE8x8",
         edgeFile = "Interface\\Buttons\\WHITE8x8",
@@ -152,7 +182,23 @@ local function applyBackdrop (frame, bgR, bgG, bgB, bgA, borderR, borderG, borde
     frame:SetBackdropBorderColor(borderR or 0.176, borderG or 0.196, borderB or 0.251, borderA or 1)
 end
 
+local function createBox (parent, bgR, bgG, bgB, bgA, borderR, borderG, borderB, borderA)
+    if isClassic then
+        return CreateFrame("Frame", nil, parent, "InsetFrameTemplate")
+    end
+    local box = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+    applyBackdrop(box, bgR, bgG, bgB, bgA, borderR, borderG, borderB, borderA)
+    return box
+end
+
 local function createFlatButton (parent, width, height, text, style)
+    if isClassic then
+        local btn = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+        btn:SetSize(width, height)
+        btn:SetText(text or "")
+        btn.SetStyle = function () end
+        return btn
+    end
     local btn = CreateFrame("Button", nil, parent, "BackdropTemplate")
     btn:SetSize(width, height)
     btn.style = style or "default"
@@ -211,6 +257,12 @@ local function createFlatButton (parent, width, height, text, style)
 end
 
 local function createFlatInput (parent, height, placeholder)
+    if isClassic then
+        local box = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
+        box:SetHeight(math.min(20, height or 20))
+        box:SetAutoFocus(false)
+        return box
+    end
     local box = CreateFrame("EditBox", nil, parent, "BackdropTemplate")
     box:SetHeight(height or 24)
     box:SetFontObject("ChatFontNormal")
@@ -234,33 +286,50 @@ local function createFlatInput (parent, height, placeholder)
     return box
 end
 
-local mainFrame = CreateFrame("Frame", "CraftBasketFrame", UIParent, "BackdropTemplate")
-applyBackdrop(mainFrame, 0.078, 0.086, 0.114, 0.96, 0.176, 0.196, 0.251, 1)
+local mainFrame
+local headerBar, closeButton, tabBar, listPanel, footerBar, listLabel
 
-local headerBar = CreateFrame("Frame", nil, mainFrame, "BackdropTemplate")
-headerBar:SetHeight(32)
-headerBar:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 1, -1)
-headerBar:SetPoint("TOPRIGHT", mainFrame, "TOPRIGHT", -1, -1)
-applyBackdrop(headerBar, 0.095, 0.106, 0.141, 1, 0.176, 0.196, 0.251, 1)
+if isClassic then
+    mainFrame = CreateFrame("Frame", "CraftBasketFrame", UIParent, "BasicFrameTemplateWithInset")
+    listPanel = CreateFrame("Frame", nil, mainFrame)
+    listPanel:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 10, -30)
+    listPanel:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -10, 10)
+    listLabel = listPanel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    listLabel:SetPoint("LEFT", listPanel, "TOPLEFT", 5, -12)
+    listLabel:SetText("Shopping List")
+else
+    mainFrame = CreateFrame("Frame", "CraftBasketFrame", UIParent, "BackdropTemplate")
+    applyBackdrop(mainFrame, 0.078, 0.086, 0.114, 0.96, 0.176, 0.196, 0.251, 1)
 
-local closeButton = createFlatButton(headerBar, 22, 22, "X")
-closeButton:SetPoint("RIGHT", headerBar, "RIGHT", -6, 0)
-closeButton:SetScript("OnClick", function ()
-    mainFrame:Hide()
-end)
+    headerBar = CreateFrame("Frame", nil, mainFrame, "BackdropTemplate")
+    headerBar:SetHeight(32)
+    headerBar:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 1, -1)
+    headerBar:SetPoint("TOPRIGHT", mainFrame, "TOPRIGHT", -1, -1)
+    applyBackdrop(headerBar, 0.095, 0.106, 0.141, 1, 0.176, 0.196, 0.251, 1)
 
-local tabBar = CreateFrame("Frame", nil, mainFrame, "BackdropTemplate")
-tabBar:SetHeight(26)
-tabBar:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 1, -33)
-tabBar:SetPoint("TOPRIGHT", mainFrame, "TOPRIGHT", -1, -33)
-applyBackdrop(tabBar, 0.065, 0.073, 0.098, 1, 0.176, 0.196, 0.251, 1)
+    closeButton = createFlatButton(headerBar, 22, 22, "X")
+    closeButton:SetPoint("RIGHT", headerBar, "RIGHT", -6, 0)
+    closeButton:SetScript("OnClick", function ()
+        mainFrame:Hide()
+    end)
 
-local listPanel = CreateFrame("Frame", nil, mainFrame)
-listPanel:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 10, -64)
-listPanel:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -10, 10)
+    tabBar = CreateFrame("Frame", nil, mainFrame, "BackdropTemplate")
+    tabBar:SetHeight(26)
+    tabBar:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 1, -33)
+    tabBar:SetPoint("TOPRIGHT", mainFrame, "TOPRIGHT", -1, -33)
+    applyBackdrop(tabBar, 0.065, 0.073, 0.098, 1, 0.176, 0.196, 0.251, 1)
 
-local scanButton = createFlatButton(listPanel, 64, 22, "Scan AH")
-scanButton:SetPoint("TOPRIGHT", listPanel, "TOPRIGHT", -62, -28)
+    listPanel = CreateFrame("Frame", nil, mainFrame)
+    listPanel:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 10, -64)
+    listPanel:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -10, 10)
+end
+
+local scanButton = createFlatButton(listPanel, isClassic and 70 or 64, 22, "Scan AH")
+if isClassic then
+    scanButton:SetPoint("RIGHT", listPanel, "TOPRIGHT", -28, -12)
+else
+    scanButton:SetPoint("TOPRIGHT", listPanel, "TOPRIGHT", -62, -28)
+end
 local scanWatcher = CreateFrame("Frame")
 local function finishScan ()
     local priced = 0
@@ -333,7 +402,7 @@ end)
 local priceSort = {{sortOrder = Enum.AuctionHouseSortOrder.Price, reverseSort = false}} -- Cheapest first
 local checkedPrices = {} -- What Check Prices found, stored by item ID
 local priceCheck -- The check that's running right now, or nil
-local checkButton = createFlatButton(listPanel, 84, 22, "Check Prices")
+local checkButton = createFlatButton(listPanel, isClassic and 94 or 84, 22, "Check Prices")
 checkButton:SetPoint("RIGHT", scanButton, "LEFT", -4, 0)
 local checkWatcher = CreateFrame("Frame")
 local function finishCheck ()
@@ -411,25 +480,31 @@ checkButton:SetScript("OnClick", function (self)
     sendCheck()
 end)
 
-local importCSV = createFlatButton(listPanel, 58, 22, "Import")
+local importCSV = createFlatButton(listPanel, isClassic and 24 or 58, 22, isClassic and "v" or "Import")
 importCSV:SetPoint("LEFT", scanButton, "RIGHT", 4, 0)
 
 local sortButton = createFlatButton(listPanel, 52, 22, "Sort")
 sortButton:SetPoint("RIGHT", checkButton, "LEFT", -4, 0)
 
-local addViewedButton = createFlatButton(listPanel, 82, 22, "Add Viewed")
-addViewedButton:SetPoint("RIGHT", sortButton, "LEFT", -4, 0)
+local addViewedButton = createFlatButton(listPanel, isClassic and 118 or 82, 22, isClassic and "Add Viewed Item" or "Add Viewed")
+if not isClassic then
+    addViewedButton:SetPoint("RIGHT", sortButton, "LEFT", -4, 0)
+end
 
-local addItemButton = createFlatButton(listPanel, 52, 22, "Add")
-addItemButton:SetPoint("TOPRIGHT", listPanel, "TOPRIGHT", 0, 0)
-
+local addItemButton = createFlatButton(listPanel, isClassic and 70 or 52, 22, isClassic and "Add Item" or "Add")
 local textEntryBox = createFlatInput(listPanel, 22, "Search item, paste link, or enter ID...")
-textEntryBox:SetPoint("TOPLEFT", listPanel, "TOPLEFT", 0, 0)
-textEntryBox:SetPoint("RIGHT", addItemButton, "LEFT", -6, 0)
+if isClassic then
+    addItemButton:SetPoint("RIGHT", sortButton, "LEFT", -4, 0)
+    textEntryBox:SetPoint("LEFT", listLabel, "RIGHT", 12, 0)
+    textEntryBox:SetPoint("RIGHT", addItemButton, "LEFT", -8, 0)
+else
+    addItemButton:SetPoint("TOPRIGHT", listPanel, "TOPRIGHT", 0, 0)
+    textEntryBox:SetPoint("TOPLEFT", listPanel, "TOPLEFT", 0, 0)
+    textEntryBox:SetPoint("RIGHT", addItemButton, "LEFT", -6, 0)
+end
 
-local dropdown = CreateFrame("Frame", nil, listPanel, "BackdropTemplate")
-applyBackdrop(dropdown, 0.08, 0.09, 0.12, 0.98, 0.25, 0.28, 0.36, 1)
-dropdown:SetPoint("TOPLEFT", textEntryBox, "BOTTOMLEFT", 0, -2)
+local dropdown = createBox(listPanel, 0.08, 0.09, 0.12, 0.98, 0.25, 0.28, 0.36, 1)
+dropdown:SetPoint("TOPLEFT", textEntryBox, "BOTTOMLEFT", isClassic and -5 or 0, -2)
 dropdown:SetHeight(120)
 dropdown:SetFrameStrata("DIALOG")
 dropdown:SetFixedFrameStrata(true) -- Keeps it in front when the main window changes layer
@@ -555,68 +630,83 @@ textEntryBox:SetScript("OnReceiveDrag", function (self)
     end
 end)
 
-local listBox = CreateFrame("Frame", nil, listPanel, "BackdropTemplate")
-applyBackdrop(listBox, 0.063, 0.075, 0.102, 1, 0.176, 0.196, 0.251, 1)
-listBox:SetPoint("TOPLEFT", listPanel, "TOPLEFT", 0, -56)
-listBox:SetPoint("BOTTOMRIGHT", listPanel, "BOTTOMRIGHT", 0, 44)
-
-local footerBar = CreateFrame("Frame", nil, listPanel, "BackdropTemplate")
-footerBar:SetHeight(40)
-footerBar:SetPoint("BOTTOMLEFT", listPanel, "BOTTOMLEFT", 0, 0)
-footerBar:SetPoint("BOTTOMRIGHT", listPanel, "BOTTOMRIGHT", 0, 0)
-applyBackdrop(footerBar, 0.095, 0.106, 0.141, 1, 0.176, 0.196, 0.251, 1)
+local listBox = createBox(listPanel, 0.063, 0.075, 0.102, 1, 0.176, 0.196, 0.251, 1)
+if isClassic then
+    listBox:SetPoint("TOPLEFT", listPanel, "TOPLEFT", 4, -30)
+    listBox:SetPoint("BOTTOMRIGHT", listPanel, "BOTTOMRIGHT", -4, 30)
+else
+    listBox:SetPoint("TOPLEFT", listPanel, "TOPLEFT", 0, -56)
+    listBox:SetPoint("BOTTOMRIGHT", listPanel, "BOTTOMRIGHT", 0, 44)
+    footerBar = CreateFrame("Frame", nil, listPanel, "BackdropTemplate")
+    footerBar:SetHeight(40)
+    footerBar:SetPoint("BOTTOMLEFT", listPanel, "BOTTOMLEFT", 0, 0)
+    footerBar:SetPoint("BOTTOMRIGHT", listPanel, "BOTTOMRIGHT", 0, 0)
+    applyBackdrop(footerBar, 0.095, 0.106, 0.141, 1, 0.176, 0.196, 0.251, 1)
+end
 
 local importScrollFrame = CreateFrame("ScrollFrame", nil, listBox, "UIPanelScrollFrameTemplate")
-importScrollFrame:SetPoint("TOPLEFT", listBox, "TOPLEFT", 4, -4)
-importScrollFrame:SetPoint("BOTTOMRIGHT", listBox, "BOTTOMRIGHT", -26, 4)
+importScrollFrame:SetPoint("TOPLEFT", listBox, "TOPLEFT", isClassic and 3 or 4, isClassic and -6 or -4)
+importScrollFrame:SetPoint("BOTTOMRIGHT", listBox, "BOTTOMRIGHT", isClassic and -31 or -26, isClassic and 6 or 4)
 
+local rowWidth = isClassic and 530 or 465
+local rowHeight = isClassic and 24 or 28
 local listContent = CreateFrame("Frame", nil, importScrollFrame)
-listContent:SetSize(465, 1)
+listContent:SetSize(rowWidth, 1)
 importScrollFrame:SetScrollChild(listContent)
 local rows = {}
 local function createRow (index) 
-    local row = CreateFrame("Frame", nil, listContent, "BackdropTemplate")
-    row:SetSize(465, 28)
-    row:SetPoint("TOPLEFT", listContent, "TOPLEFT", 0, -(index - 1) * 28)
-    row.baseBg = (index % 2 == 0) and {0.095, 0.110, 0.150, 0.9} or {0.078, 0.090, 0.125, 0.9}
-    applyBackdrop(row, row.baseBg[1], row.baseBg[2], row.baseBg[3], row.baseBg[4], 0, 0, 0, 0)
+    local row = CreateFrame("Frame", nil, listContent, isClassic and nil or "BackdropTemplate")
+    row:SetSize(rowWidth, rowHeight)
+    row:SetPoint("TOPLEFT", listContent, "TOPLEFT", 0, -(index - 1) * rowHeight)
+    if not isClassic then
+        row.baseBg = (index % 2 == 0) and {0.095, 0.110, 0.150, 0.9} or {0.078, 0.090, 0.125, 0.9}
+        applyBackdrop(row, row.baseBg[1], row.baseBg[2], row.baseBg[3], row.baseBg[4], 0, 0, 0, 0)
 
-    row.iconFrame = CreateFrame("Frame", nil, row, "BackdropTemplate")
-    row.iconFrame:SetSize(22, 22)
-    row.iconFrame:SetPoint("LEFT", row, "LEFT", 6, 0)
-    applyBackdrop(row.iconFrame, 0.05, 0.05, 0.07, 1, 0.28, 0.31, 0.40, 1)
+        row.iconFrame = CreateFrame("Frame", nil, row, "BackdropTemplate")
+        row.iconFrame:SetSize(22, 22)
+        row.iconFrame:SetPoint("LEFT", row, "LEFT", 6, 0)
+        applyBackdrop(row.iconFrame, 0.05, 0.05, 0.07, 1, 0.28, 0.31, 0.40, 1)
 
-    row.icon = row.iconFrame:CreateTexture(nil, "ARTWORK")
-    row.icon:SetPoint("TOPLEFT", row.iconFrame, "TOPLEFT", 1, -1)
-    row.icon:SetPoint("BOTTOMRIGHT", row.iconFrame, "BOTTOMRIGHT", -1, 1)
-    row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        row.icon = row.iconFrame:CreateTexture(nil, "ARTWORK")
+        row.icon:SetPoint("TOPLEFT", row.iconFrame, "TOPLEFT", 1, -1)
+        row.icon:SetPoint("BOTTOMRIGHT", row.iconFrame, "BOTTOMRIGHT", -1, 1)
+        row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 
-    row.name = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    row.name:SetPoint("LEFT", row.iconFrame, "RIGHT", 7, 0)
+        row.name = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        row.name:SetPoint("LEFT", row.iconFrame, "RIGHT", 7, 0)
+    else
+        row.icon = row:CreateTexture(nil, "ARTWORK")
+        row.icon:SetSize(20, 20)
+        row.icon:SetPoint("LEFT", row, "LEFT", 5, 0)
+        row.name = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        row.name:SetPoint("LEFT", row.icon, "RIGHT", 6, 0)
+    end
     row.name:SetJustifyH("LEFT")
     row.name:SetWordWrap(false)
 
-    row.remove = createFlatButton(row, 18, 18, "x")
+    row.remove = createFlatButton(row, isClassic and 20 or 18, isClassic and 20 or 18, isClassic and "X" or "x")
     row.remove:SetPoint("RIGHT", row, "RIGHT", -4, 0)
     row.remove:SetScript("OnClick", function (self)
         removeItem(row.itemID)
     end)
 
-    row.cost = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    row.cost = row:CreateFontString(nil, "OVERLAY", isClassic and "GameFontNormal" or "GameFontHighlightSmall")
     row.cost:SetPoint("RIGHT", row.remove, "LEFT", -6, 0)
     row.cost:SetJustifyH("RIGHT")
 
-    row.up = createFlatButton(row, 18, 18, "+")
-    row.up:SetPoint("RIGHT", row, "RIGHT", -125, 0)
+    row.up = createFlatButton(row, isClassic and 20 or 18, isClassic and 20 or 18, isClassic and "^" or "+")
+    row.up:SetPoint("RIGHT", row, "RIGHT", isClassic and -150 or -125, 0)
     row.up:SetScript("OnClick", function (self)
         setQty(row.itemID, row.qty:GetNumber() + 1)
     end)
 
-    row.qty = createFlatInput(row, 18)
-    row.qty:SetSize(32, 18)
-    row.qty:SetPoint("RIGHT", row.up, "LEFT", -2, 0)
-    row.qty:SetJustifyH("CENTER")
-    row.qty:SetTextInsets(2, 2, 0, 0)
+    row.qty = createFlatInput(row, isClassic and 20 or 18)
+    row.qty:SetSize(isClassic and 36 or 32, isClassic and 20 or 18)
+    row.qty:SetPoint("RIGHT", row.up, "LEFT", isClassic and -4 or -2, 0)
+    if not isClassic then
+        row.qty:SetJustifyH("CENTER")
+        row.qty:SetTextInsets(2, 2, 0, 0)
+    end
     row.qty:SetNumeric(true)
     row.qty:SetScript("OnTextChanged", function (self, userInput)
         if userInput and self:GetNumber() > 0 then -- Only when you type, not when the addon fills it in
@@ -651,8 +741,8 @@ local function createRow (index)
     row.qty:SetScript("OnEnterPressed", saveAndNext)
     row.qty:SetScript("OnTabPressed", saveAndNext)
 
-    row.down = createFlatButton(row, 18, 18, "-")
-    row.down:SetPoint("RIGHT", row.qty, "LEFT", -2, 0)
+    row.down = createFlatButton(row, isClassic and 20 or 18, isClassic and 20 or 18, isClassic and "v" or "-")
+    row.down:SetPoint("RIGHT", row.qty, "LEFT", isClassic and -8 or -2, 0)
     row.down:SetScript("OnClick", function (self)
         setQty(row.itemID, row.qty:GetNumber() - 1)
     end)
@@ -662,10 +752,14 @@ local function createRow (index)
     row:EnableMouse(true)
     local function updateRemove ()
         if row:IsMouseOver() then
-            row:SetBackdropColor(0.14, 0.17, 0.23, 1)
+            if not isClassic then
+                row:SetBackdropColor(0.14, 0.17, 0.23, 1)
+            end
             row.remove:Show()
         else
-            row:SetBackdropColor(row.baseBg[1], row.baseBg[2], row.baseBg[3], row.baseBg[4])
+            if not isClassic then
+                row:SetBackdropColor(row.baseBg[1], row.baseBg[2], row.baseBg[3], row.baseBg[4])
+            end
             row.remove:Hide()
         end
     end
@@ -681,10 +775,19 @@ local function createRow (index)
     rows[index] = row
     return row
 end
-local totalLabel = footerBar:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-totalLabel:SetPoint("LEFT", footerBar, "LEFT", 10, 0)
-local ageLabel = headerBar:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-ageLabel:SetPoint("RIGHT", closeButton, "LEFT", -10, 0)
+local totalLabel
+local ageLabel
+if isClassic then
+    totalLabel = listPanel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    totalLabel:SetPoint("RIGHT", listPanel, "BOTTOMRIGHT", -160, 15)
+    ageLabel = mainFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    ageLabel:SetPoint("RIGHT", mainFrame, "TOPRIGHT", -30, -11)
+else
+    totalLabel = footerBar:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    totalLabel:SetPoint("LEFT", footerBar, "LEFT", 10, 0)
+    ageLabel = headerBar:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    ageLabel:SetPoint("RIGHT", closeButton, "LEFT", -10, 0)
+end
 local function getPrice (itemID)
     if checkedPrices[itemID] then
         return checkedPrices[itemID]
@@ -730,14 +833,16 @@ function refreshList ()
         rememberName(item.itemID) -- The name may not have been loaded yet when it was added
         local row = rows[index] or createRow(index)
         row.name:SetText(C_Item.GetItemNameByID(item.itemID) or CraftBasketDB.names[item.itemID] or item.itemID)
-        local quality = C_Item.GetItemQualityByID and C_Item.GetItemQualityByID(item.itemID)
-        if quality and GetItemQualityColor then
-            local r, g, b = GetItemQualityColor(quality)
-            row.name:SetTextColor(r, g, b)
-            row.iconFrame:SetBackdropBorderColor(r, g, b, 0.85)
-        else
-            row.name:SetTextColor(0.90, 0.92, 0.96)
-            row.iconFrame:SetBackdropBorderColor(0.28, 0.31, 0.40, 1)
+        if not isClassic then
+            local quality = C_Item.GetItemQualityByID and C_Item.GetItemQualityByID(item.itemID)
+            if quality and GetItemQualityColor then
+                local r, g, b = GetItemQualityColor(quality)
+                row.name:SetTextColor(r, g, b)
+                row.iconFrame:SetBackdropBorderColor(r, g, b, 0.85)
+            else
+                row.name:SetTextColor(0.90, 0.92, 0.96)
+                row.iconFrame:SetBackdropBorderColor(0.28, 0.31, 0.40, 1)
+            end
         end
         row.icon:SetTexture(C_Item.GetItemIconByID(item.itemID))
         if row.qty:GetNumber() ~= item.qty then -- Leave it alone while you type, or the cursor jumps
@@ -757,7 +862,7 @@ function refreshList ()
     for index = first, last do 
         rows[index]:Hide()
     end
-    listContent:SetHeight(math.max(1, #CraftBasketDB.list * 28))
+    listContent:SetHeight(math.max(1, #CraftBasketDB.list * rowHeight))
 
     local total, missing = listTotal()
     local text = "Total: " .. C_CurrencyInfo.GetCoinTextureString(total)
@@ -797,12 +902,19 @@ if auctionator then
     end)
 end
 
-local importPanel = CreateFrame("Frame", nil, listPanel, "BackdropTemplate")
-applyBackdrop(importPanel, 0.055, 0.063, 0.086, 1, 0.176, 0.196, 0.251, 1)
-importPanel:SetPoint("TOPLEFT", listPanel, "TOPLEFT", 0, -56)
-importPanel:SetPoint("TOPRIGHT", listPanel, "TOPRIGHT", 0, -56)
-importPanel:SetHeight(110)
-importPanel:Hide()
+local importPanel = createBox(listPanel, 0.055, 0.063, 0.086, 1, 0.176, 0.196, 0.251, 1)
+if isClassic then
+    importPanel:SetPoint("TOPLEFT", listPanel, "TOPLEFT", 4, -30)
+    importPanel:SetPoint("TOPRIGHT", listPanel, "TOPRIGHT", -4, -30)
+    importPanel:SetHeight(120)
+    listBox:SetPoint("TOPLEFT", listPanel, "TOPLEFT", 4, -180)
+    importCSV:SetText("^")
+else
+    importPanel:SetPoint("TOPLEFT", listPanel, "TOPLEFT", 0, -56)
+    importPanel:SetPoint("TOPRIGHT", listPanel, "TOPRIGHT", 0, -56)
+    importPanel:SetHeight(110)
+    importPanel:Hide()
+end
 
 local importButton = createFlatButton(importPanel, 70, 22, "Import", "primary")
 importButton:SetPoint("TOPRIGHT", importPanel, "BOTTOMRIGHT", 0, -4)
@@ -834,14 +946,24 @@ end)
 importCSV:SetScript("OnClick", function (self)
     if importPanel:IsShown() then
         importPanel:Hide()
-        listBox:SetPoint("TOPLEFT", listPanel, "TOPLEFT", 0, -56)
-        importCSV:SetText("Import")
-        importCSV:SetStyle("default")
+        if isClassic then
+            listBox:SetPoint("TOPLEFT", listPanel, "TOPLEFT", 4, -30)
+            importCSV:SetText("v")
+        else
+            listBox:SetPoint("TOPLEFT", listPanel, "TOPLEFT", 0, -56)
+            importCSV:SetText("Import")
+            importCSV:SetStyle("default")
+        end
     else
         importPanel:Show()
-        listBox:SetPoint("TOPLEFT", listPanel, "TOPLEFT", 0, -198)
-        importCSV:SetText("Hide")
-        importCSV:SetStyle("active")
+        if isClassic then
+            listBox:SetPoint("TOPLEFT", listPanel, "TOPLEFT", 4, -180)
+            importCSV:SetText("^")
+        else
+            listBox:SetPoint("TOPLEFT", listPanel, "TOPLEFT", 0, -198)
+            importCSV:SetText("Hide")
+            importCSV:SetStyle("active")
+        end
     end
 end)
 
@@ -943,25 +1065,43 @@ importButton:SetScript("OnClick", function (self)
 end)
 
 local professionPanel = CreateFrame("Frame", nil, mainFrame)
-professionPanel:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 10, -64)
+professionPanel:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 10, isClassic and -30 or -64)
 professionPanel:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -10, 10)
-local soonLabel = professionPanel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-soonLabel:SetPoint("CENTER", professionPanel, "CENTER", 0, 10)
-soonLabel:SetText("Professions")
-local soonSub = professionPanel:CreateFontString(nil, "OVERLAY", "GameFontDisable")
-soonSub:SetPoint("TOP", soonLabel, "BOTTOM", 0, -6)
-soonSub:SetText("Coming soon!")
+local soonLabel = professionPanel:CreateFontString(nil, "OVERLAY", isClassic and "GameFontNormalHuge" or "GameFontNormalLarge")
+if isClassic then
+    local professionLabel = professionPanel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    professionLabel:SetPoint("TOP", professionPanel, "TOP", 0, -1)
+    professionLabel:SetText("Professions")
+    soonLabel:SetPoint("CENTER", professionPanel, "CENTER", 0, 0)
+    soonLabel:SetText("Coming soon!")
+else
+    soonLabel:SetPoint("CENTER", professionPanel, "CENTER", 0, 10)
+    soonLabel:SetText("Professions")
+    local soonSub = professionPanel:CreateFontString(nil, "OVERLAY", "GameFontDisable")
+    soonSub:SetPoint("TOP", soonLabel, "BOTTOM", 0, -6)
+    soonSub:SetText("Coming soon!")
+end
 
 local savedPanel = CreateFrame("Frame", nil, mainFrame)
-savedPanel:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 10, -64)
+savedPanel:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 10, isClassic and -30 or -64)
 savedPanel:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -10, 10)
 
-local saveButton = createFlatButton(savedPanel, 64, 22, "Save", "primary")
-saveButton:SetPoint("TOPRIGHT", savedPanel, "TOPRIGHT", 0, 0)
-
-local listNameBox = createFlatInput(savedPanel, 22, "New saved list name...")
-listNameBox:SetPoint("TOPLEFT", savedPanel, "TOPLEFT", 0, 0)
-listNameBox:SetPoint("RIGHT", saveButton, "LEFT", -6, 0)
+local listNameBox
+local saveButton = createFlatButton(savedPanel, isClassic and 70 or 64, 22, "Save", "primary")
+if isClassic then
+    local savedLabel = savedPanel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    savedLabel:SetPoint("LEFT", savedPanel, "TOPLEFT", 5, -12)
+    savedLabel:SetText("Saved Lists")
+    saveButton:SetPoint("RIGHT", savedPanel, "TOPRIGHT", -4, -12)
+    listNameBox = createFlatInput(savedPanel, 20)
+    listNameBox:SetPoint("LEFT", savedLabel, "RIGHT", 12, 0)
+    listNameBox:SetPoint("RIGHT", saveButton, "LEFT", -8, 0)
+else
+    saveButton:SetPoint("TOPRIGHT", savedPanel, "TOPRIGHT", 0, 0)
+    listNameBox = createFlatInput(savedPanel, 22, "New saved list name...")
+    listNameBox:SetPoint("TOPLEFT", savedPanel, "TOPLEFT", 0, 0)
+    listNameBox:SetPoint("RIGHT", saveButton, "LEFT", -6, 0)
+end
 
 StaticPopupDialogs["CRAFTBASKET_OVERWRITE_LIST"] = {
     text = "You already have a saved list called \"%s\". Save over it?",
@@ -993,64 +1133,106 @@ saveButton:SetScript("OnClick", function (self)
     end
 end)
 
-mainFrame.title = headerBar:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-mainFrame.title:SetPoint("LEFT", headerBar, "LEFT", 10, 0)
-mainFrame.title:SetTextColor(0.898, 0.722, 0.294)
-mainFrame.title:SetText("CraftBasket")
+if isClassic then
+    mainFrame.title = mainFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    mainFrame.title:SetPoint("TOPLEFT", mainFrame.TitleBg, "TOPLEFT", 5, -3)
+    mainFrame.title:SetText("CraftBasket")
 
-mainFrame.version = headerBar:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-mainFrame.version:SetPoint("LEFT", mainFrame.title, "RIGHT", 6, 0)
-mainFrame.version:SetText("v1.4.1")
+    local tabButton = CreateFrame("Button", nil, mainFrame, "UIPanelButtonTemplate")
+    tabButton:SetPoint("CENTER", mainFrame, "TOP", 0, -11)
+    tabButton:SetSize(160, 18)
+    tabButton:SetText("Professions")
 
-local function createTabButton (parent, text, width)
-    local tab = CreateFrame("Button", nil, parent)
-    tab:SetSize(width, 26)
-    tab.label = tab:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    tab.label:SetPoint("CENTER")
-    tab.label:SetText(text)
-    tab.line = tab:CreateTexture(nil, "OVERLAY")
-    tab.line:SetHeight(2)
-    tab.line:SetPoint("BOTTOMLEFT", tab, "BOTTOMLEFT", 6, 0)
-    tab.line:SetPoint("BOTTOMRIGHT", tab, "BOTTOMRIGHT", -6, 0)
-    tab.line:SetColorTexture(0.898, 0.722, 0.294, 1)
-    tab.line:Hide()
-    return tab
-end
-
-local tabShopping = createTabButton(tabBar, "Shopping List", 110)
-tabShopping:SetPoint("LEFT", tabBar, "LEFT", 6, 0)
-local tabSaved = createTabButton(tabBar, "Saved Lists", 100)
-tabSaved:SetPoint("LEFT", tabShopping, "RIGHT", 4, 0)
-local tabProfessions = createTabButton(tabBar, "Professions", 96)
-tabProfessions:SetPoint("LEFT", tabSaved, "RIGHT", 4, 0)
-
-local function setTabActive (tab, active)
-    tab.line:SetShown(active)
-    if active then
-        tab.label:SetTextColor(0.898, 0.722, 0.294)
-    else
-        tab.label:SetTextColor(0.62, 0.66, 0.75)
+    function ShowTab (tabNumber)
+        listPanel:SetShown(tabNumber == 1)
+        professionPanel:SetShown(tabNumber == 2)
+        savedPanel:SetShown(tabNumber == 3)
+        if tabNumber == 1 then
+            tabButton:SetText("Professions")
+        else
+            tabButton:SetText("Shopping List")
+        end
     end
-end
+    tabButton:SetScript("OnClick", function ()
+        if listPanel:IsShown() then
+            ShowTab(2)
+        else
+            ShowTab(1)
+        end
+    end)
 
-function ShowTab (tabNumber)
-    listPanel:SetShown(tabNumber == 1)
-    professionPanel:SetShown(tabNumber == 2)
-    savedPanel:SetShown(tabNumber == 3)
-    setTabActive(tabShopping, tabNumber == 1)
-    setTabActive(tabProfessions, tabNumber == 2)
-    setTabActive(tabSaved, tabNumber == 3)
-end
+    local savedListsButton = CreateFrame("Button", nil, listPanel, "UIPanelButtonTemplate")
+    savedListsButton:SetSize(90, 22)
+    savedListsButton:SetPoint("BOTTOMLEFT", listPanel, "BOTTOMLEFT", 4, 4)
+    savedListsButton:SetText("Saved Lists")
+    savedListsButton:SetScript("OnClick", function ()
+        ShowTab(3)
+        if not CraftBasketDB.seenSavedHelp then
+            CraftBasketDB.seenSavedHelp = true
+            StaticPopup_Show("CRAFTBASKET_SAVED_HELP")
+        end
+    end)
+    addViewedButton:SetPoint("LEFT", savedListsButton, "RIGHT", 4, 0)
+else
+    mainFrame.title = headerBar:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    mainFrame.title:SetPoint("LEFT", headerBar, "LEFT", 10, 0)
+    mainFrame.title:SetTextColor(0.898, 0.722, 0.294)
+    mainFrame.title:SetText("CraftBasket")
 
-tabShopping:SetScript("OnClick", function () ShowTab(1) end)
-tabProfessions:SetScript("OnClick", function () ShowTab(2) end)
-tabSaved:SetScript("OnClick", function ()
-    ShowTab(3)
-    if not CraftBasketDB.seenSavedHelp then
-        CraftBasketDB.seenSavedHelp = true
-        StaticPopup_Show("CRAFTBASKET_SAVED_HELP")
+    mainFrame.version = headerBar:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    mainFrame.version:SetPoint("LEFT", mainFrame.title, "RIGHT", 6, 0)
+    mainFrame.version:SetText("v1.4.2")
+
+    local function createTabButton (parent, text, width)
+        local tab = CreateFrame("Button", nil, parent)
+        tab:SetSize(width, 26)
+        tab.label = tab:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        tab.label:SetPoint("CENTER")
+        tab.label:SetText(text)
+        tab.line = tab:CreateTexture(nil, "OVERLAY")
+        tab.line:SetHeight(2)
+        tab.line:SetPoint("BOTTOMLEFT", tab, "BOTTOMLEFT", 6, 0)
+        tab.line:SetPoint("BOTTOMRIGHT", tab, "BOTTOMRIGHT", -6, 0)
+        tab.line:SetColorTexture(0.898, 0.722, 0.294, 1)
+        tab.line:Hide()
+        return tab
     end
-end)
+
+    local tabShopping = createTabButton(tabBar, "Shopping List", 110)
+    tabShopping:SetPoint("LEFT", tabBar, "LEFT", 6, 0)
+    local tabSaved = createTabButton(tabBar, "Saved Lists", 100)
+    tabSaved:SetPoint("LEFT", tabShopping, "RIGHT", 4, 0)
+    local tabProfessions = createTabButton(tabBar, "Professions", 96)
+    tabProfessions:SetPoint("LEFT", tabSaved, "RIGHT", 4, 0)
+
+    local function setTabActive (tab, active)
+        tab.line:SetShown(active)
+        if active then
+            tab.label:SetTextColor(0.898, 0.722, 0.294)
+        else
+            tab.label:SetTextColor(0.62, 0.66, 0.75)
+        end
+    end
+
+    function ShowTab (tabNumber)
+        listPanel:SetShown(tabNumber == 1)
+        professionPanel:SetShown(tabNumber == 2)
+        savedPanel:SetShown(tabNumber == 3)
+        setTabActive(tabShopping, tabNumber == 1)
+        setTabActive(tabProfessions, tabNumber == 2)
+        setTabActive(tabSaved, tabNumber == 3)
+    end
+
+    tabShopping:SetScript("OnClick", function () ShowTab(1) end)
+    tabProfessions:SetScript("OnClick", function () ShowTab(2) end)
+    tabSaved:SetScript("OnClick", function ()
+        ShowTab(3)
+        if not CraftBasketDB.seenSavedHelp then
+            CraftBasketDB.seenSavedHelp = true
+            StaticPopup_Show("CRAFTBASKET_SAVED_HELP")
+        end
+    end)
+end
 
 StaticPopupDialogs["CRAFTBASKET_SAVED_HELP"] = {
     text = "Saved Lists\n\n" ..
@@ -1080,10 +1262,10 @@ local forSale = {} -- How many there are, if that's fewer than you need. Stored 
 local buyAll -- While Buy All is running: the most each item may cost without asking, stored by item ID
 local skipItem
 
-local buyButton = createFlatButton(footerBar, 74, 24, "Buy Next")
-buyButton:SetPoint("RIGHT", footerBar, "RIGHT", -8, 0)
-local buyAllButton = createFlatButton(footerBar, 70, 24, "Buy All", "primary")
-buyAllButton:SetPoint("RIGHT", buyButton, "LEFT", -6, 0)
+local buyButton = createFlatButton(isClassic and listPanel or footerBar, isClassic and 76 or 74, isClassic and 22 or 24, "Buy Next")
+buyButton:SetPoint("BOTTOMRIGHT", isClassic and listPanel or footerBar, "BOTTOMRIGHT", isClassic and -4 or -8, isClassic and 4 or 8)
+local buyAllButton = createFlatButton(isClassic and listPanel or footerBar, 70, isClassic and 22 or 24, "Buy All", "primary")
+buyAllButton:SetPoint("RIGHT", buyButton, "LEFT", isClassic and -4 or -6, 0)
 
 local function nextToBuy ()
     for index, item in ipairs(CraftBasketDB.list) do
@@ -1314,28 +1496,26 @@ function skipItem (reason)
     stopBuying()
 end
 
-local savedBox = CreateFrame("Frame", nil, savedPanel, "BackdropTemplate")
-applyBackdrop(savedBox, 0.063, 0.075, 0.102, 1, 0.176, 0.196, 0.251, 1)
-savedBox:SetPoint("TOPLEFT", savedPanel, "TOPLEFT", 0, -28)
-savedBox:SetPoint("BOTTOMRIGHT", savedPanel, "BOTTOMRIGHT", 0, 30)
+local savedBox = createBox(savedPanel, 0.063, 0.075, 0.102, 1, 0.176, 0.196, 0.251, 1)
+savedBox:SetPoint("TOPLEFT", savedPanel, "TOPLEFT", isClassic and 4 or 0, isClassic and -30 or -28)
+savedBox:SetPoint("BOTTOMRIGHT", savedPanel, "BOTTOMRIGHT", isClassic and -4 or 0, 30)
 
-local tutorialButton = createFlatButton(savedPanel, 130, 22, "See Tutorial Again")
-tutorialButton:SetPoint("BOTTOMRIGHT", savedPanel, "BOTTOMRIGHT", 0, 0)
+local tutorialButton = createFlatButton(savedPanel, isClassic and 150 or 130, 22, "See Tutorial Again")
+tutorialButton:SetPoint("BOTTOMRIGHT", savedPanel, "BOTTOMRIGHT", isClassic and -4 or 0, isClassic and 4 or 0)
 tutorialButton:SetScript("OnClick", function (self)
     StaticPopup_Show("CRAFTBASKET_SAVED_HELP")
 end)
 
 local savedScrollFrame = CreateFrame("ScrollFrame", nil, savedBox, "UIPanelScrollFrameTemplate")
-savedScrollFrame:SetPoint("TOPLEFT", savedBox, "TOPLEFT", 4, -4)
-savedScrollFrame:SetPoint("BOTTOMRIGHT", savedBox, "BOTTOMRIGHT", -26, 4)
+savedScrollFrame:SetPoint("TOPLEFT", savedBox, "TOPLEFT", isClassic and 3 or 4, isClassic and -6 or -4)
+savedScrollFrame:SetPoint("BOTTOMRIGHT", savedBox, "BOTTOMRIGHT", isClassic and -31 or -26, isClassic and 6 or 4)
 
 local savedContent = CreateFrame("Frame", nil, savedScrollFrame)
-savedContent:SetSize(465, 1)
+savedContent:SetSize(rowWidth, 1)
 savedScrollFrame:SetScrollChild(savedContent)
 
 -- Exporting. The game doesn't let addons copy text for you, so this shows it selected, ready for Ctrl+C
-local exportPanel = CreateFrame("Frame", nil, savedPanel, "BackdropTemplate")
-applyBackdrop(exportPanel, 0.063, 0.075, 0.102, 1, 0.176, 0.196, 0.251, 1)
+local exportPanel = createBox(savedPanel, 0.063, 0.075, 0.102, 1, 0.176, 0.196, 0.251, 1)
 exportPanel:SetAllPoints(savedBox) -- It takes the place of the saved lists
 exportPanel:Hide()
 local exportLabel = exportPanel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -1345,11 +1525,11 @@ local exportDone = createFlatButton(exportPanel, 60, 22, "Done", "primary")
 exportDone:SetPoint("TOPRIGHT", exportPanel, "TOPRIGHT", -6, -6)
 local exportScroll = CreateFrame("ScrollFrame", nil, exportPanel, "UIPanelScrollFrameTemplate")
 exportScroll:SetPoint("TOPLEFT", exportPanel, "TOPLEFT", 8, -34)
-exportScroll:SetPoint("BOTTOMRIGHT", exportPanel, "BOTTOMRIGHT", -28, 6)
+exportScroll:SetPoint("BOTTOMRIGHT", exportPanel, "BOTTOMRIGHT", isClassic and -31 or -28, 6)
 local exportBox = CreateFrame("EditBox", nil, exportScroll)
 exportBox:SetFontObject("ChatFontNormal")
 exportBox:SetAutoFocus(false)
-exportBox:SetWidth(440)
+exportBox:SetWidth(isClassic and 520 or 440)
 exportBox:SetMultiLine(true)
 exportScroll:SetScrollChild(exportBox)
 
@@ -1407,23 +1587,26 @@ StaticPopupDialogs["CRAFTBASKET_REPLACE_LIST"] = {
 }
 
 
+local savedRowHeight = isClassic and 24 or 26
 local savedRows = {}
 local function createSavedRow (index)
-    local row = CreateFrame("Frame", nil, savedContent, "BackdropTemplate")
-    row:SetSize(465, 26)
-    row:SetPoint("TOPLEFT", savedContent, "TOPLEFT", 0, -(index - 1) * 26)
-    row.baseBg = (index % 2 == 0) and {0.095, 0.110, 0.150, 0.9} or {0.078, 0.090, 0.125, 0.9}
-    applyBackdrop(row, row.baseBg[1], row.baseBg[2], row.baseBg[3], row.baseBg[4], 0, 0, 0, 0)
-    row.name = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    row.name:SetPoint("LEFT", row, "LEFT", 8, 0)
+    local row = CreateFrame("Frame", nil, savedContent, isClassic and nil or "BackdropTemplate")
+    row:SetSize(rowWidth, savedRowHeight)
+    row:SetPoint("TOPLEFT", savedContent, "TOPLEFT", 0, -(index - 1) * savedRowHeight)
+    if not isClassic then
+        row.baseBg = (index % 2 == 0) and {0.095, 0.110, 0.150, 0.9} or {0.078, 0.090, 0.125, 0.9}
+        applyBackdrop(row, row.baseBg[1], row.baseBg[2], row.baseBg[3], row.baseBg[4], 0, 0, 0, 0)
+    end
+    row.name = row:CreateFontString(nil, "OVERLAY", isClassic and "GameFontNormal" or "GameFontNormalSmall")
+    row.name:SetPoint("LEFT", row, "LEFT", isClassic and 5 or 8, 0)
 
-    row.delete = createFlatButton(row, 44, 20, "Del")
+    row.delete = createFlatButton(row, isClassic and 60 or 44, 20, isClassic and "Delete" or "Del")
     row.delete:SetPoint("RIGHT", row, "RIGHT", -4, 0)
     row.delete:SetScript("OnClick", function (self)
         StaticPopup_Show("CRAFTBASKET_DELETE_LIST", row.listName, nil, row.listName)
     end)
 
-    row.load = createFlatButton(row, 46, 20, "Load", "primary")
+    row.load = createFlatButton(row, isClassic and 60 or 46, 20, "Load", "primary")
     row.load:SetPoint("RIGHT", row.delete, "LEFT", -4, 0)
     row.load:SetScript("OnClick", function (self)
         if #CraftBasketDB.list > 0 then -- Ask first if you'd lose what's on your list
@@ -1434,13 +1617,13 @@ local function createSavedRow (index)
         end
     end)
 
-    row.export = createFlatButton(row, 50, 20, "Export")
+    row.export = createFlatButton(row, isClassic and 60 or 50, 20, "Export")
     row.export:SetPoint("RIGHT", row.load, "LEFT", -4, 0)
     row.export:SetScript("OnClick", function (self)
         showExport({row.listName})
     end)
 
-    row.auto = createFlatButton(row, 62, 20, "Auto: Off")
+    row.auto = createFlatButton(row, isClassic and 76 or 62, 20, "Auto: Off")
     row.auto:SetPoint("RIGHT", row.export, "LEFT", -4, 0)
     row.auto:SetScript("OnClick", function (self)
         if CraftBasketDB.autoList == row.listName then
@@ -1481,12 +1664,12 @@ function refreshSavedLists ()
     for index = #names + 1, #savedRows do
         savedRows[index]:Hide()
     end
-    savedContent:SetHeight(math.max(1, #names * 26))
+    savedContent:SetHeight(math.max(1, #names * savedRowHeight))
 end
 refreshSavedLists()
 
-local exportAllButton = createFlatButton(savedPanel, 86, 22, "Export All")
-exportAllButton:SetPoint("BOTTOMLEFT", savedPanel, "BOTTOMLEFT", 0, 0)
+local exportAllButton = createFlatButton(savedPanel, isClassic and 90 or 86, 22, "Export All")
+exportAllButton:SetPoint("BOTTOMLEFT", savedPanel, "BOTTOMLEFT", isClassic and 4 or 0, isClassic and 4 or 0)
 exportAllButton:SetScript("OnClick", function (self)
     local names = getSavedNames()
     if #names == 0 then
@@ -1496,12 +1679,22 @@ exportAllButton:SetScript("OnClick", function (self)
     end
 end)
 
+local themeButton = createFlatButton(savedPanel, 108, 22, isClassic and "Theme: Classic" or "Theme: Modern")
+themeButton:SetPoint("LEFT", exportAllButton, "RIGHT", 6, 0)
+themeButton:SetScript("OnClick", function ()
+    switchTheme()
+end)
+
 local function AttachToAH ()
     mainFrame:SetParent(AuctionHouseFrame)
     mainFrame:SetFrameStrata("HIGH")
     mainFrame:ClearAllPoints()
     local width, height = AuctionHouseFrame:GetSize()
-    mainFrame:SetSize(math.min(520, math.floor(width * 0.62)), height)
+    if isClassic then
+        mainFrame:SetSize(width * 0.75, height)
+    else
+        mainFrame:SetSize(math.min(520, math.floor(width * 0.62)), height)
+    end
     mainFrame:SetPoint("TOPLEFT", AuctionHouseFrame, "TOPRIGHT", 4, 0)
     AuctionHouseFrame:HookScript("OnShow", function (self)
         mainFrame:ClearAllPoints()
@@ -1545,7 +1738,15 @@ end)
 
 mainFrame:Hide()
 SLASH_CRAFTBASKET1 = "/cbasket"
-SlashCmdList["CRAFTBASKET"] = function ()
+SlashCmdList["CRAFTBASKET"] = function (msg)
+    local arg = strtrim(msg or ""):lower()
+    if arg == "theme" then
+        switchTheme()
+        return
+    elseif arg == "classic" or arg == "modern" then
+        switchTheme(arg)
+        return
+    end
     if not AuctionHouseFrame or not AuctionHouseFrame:IsShown() then
         print("CraftBasket: Open the Auction House first.")
         return
