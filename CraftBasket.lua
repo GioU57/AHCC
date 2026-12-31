@@ -607,7 +607,7 @@ local function createRow (index)
     row.cost:SetJustifyH("RIGHT")
 
     row.up = createFlatButton(row, 18, 18, "+")
-    row.up:SetPoint("RIGHT", row, "RIGHT", -92, 0)
+    row.up:SetPoint("RIGHT", row, "RIGHT", -125, 0)
     row.up:SetScript("OnClick", function (self)
         setQty(row.itemID, row.qty:GetNumber() + 1)
     end)
@@ -1000,7 +1000,7 @@ mainFrame.title:SetText("CraftBasket")
 
 mainFrame.version = headerBar:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 mainFrame.version:SetPoint("LEFT", mainFrame.title, "RIGHT", 6, 0)
-mainFrame.version:SetText("v1.4")
+mainFrame.version:SetText("v1.4.1")
 
 local function createTabButton (parent, text, width)
     local tab = CreateFrame("Button", nil, parent)

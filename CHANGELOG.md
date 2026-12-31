@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.1
+
+### Fixed
+- Moved the `-` / `[qty]` / `+` stepper buttons further left so they no longer overlap gold/silver/copper prices.
+
 ## 1.4
 
 ### Changed
