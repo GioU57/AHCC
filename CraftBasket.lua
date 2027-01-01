@@ -34,6 +34,9 @@ end
 if CraftBasketDB.profSkipOwned == nil then
     CraftBasketDB.profSkipOwned = false
 end
+if CraftBasketDB.profKnownOnly == nil then
+    CraftBasketDB.profKnownOnly = false
+end
 if not CraftBasketDB.lastProfession then
     CraftBasketDB.lastProfession = "Alchemy"
 end
@@ -1334,7 +1337,18 @@ profSkipOwnedBtn:SetScript("OnClick", function ()
         refreshProfessions(true)
     end
 end)
-profStatusLabel:SetPoint("RIGHT", profSkipOwnedBtn, "LEFT", -6, 0)
+local profKnownBtn = createFlatButton(professionPanel, 74, 20, CraftBasketDB.profKnownOnly and "Known: On" or "Known Only")
+profKnownBtn:SetPoint("RIGHT", profSkipOwnedBtn, "LEFT", -4, 0)
+profKnownBtn:SetStyle(CraftBasketDB.profKnownOnly and "active" or "default")
+profKnownBtn:SetScript("OnClick", function ()
+    CraftBasketDB.profKnownOnly = not CraftBasketDB.profKnownOnly
+    profKnownBtn:SetText(CraftBasketDB.profKnownOnly and "Known: On" or "Known Only")
+    profKnownBtn:SetStyle(CraftBasketDB.profKnownOnly and "active" or "default")
+    if refreshProfessions then
+        refreshProfessions(true)
+    end
+end)
+profStatusLabel:SetPoint("RIGHT", profKnownBtn, "LEFT", -6, 0)
 profStatusLabel:SetJustifyH("LEFT")
 profStatusLabel:SetWordWrap(false)
 
@@ -2029,13 +2043,20 @@ function refreshProfessions (onlyIfShown)
             if data.profit and data.profit > 0 then
                 profitableCount = profitableCount + 1
             end
-            if not profProfitOnly or (data.profit and data.profit > 0) then
+            local hideByProfit = profProfitOnly and not (data.profit and data.profit > 0)
+            local hideByKnown = CraftBasketDB.profKnownOnly and (data.learnedState == "unknown" or data.learnedState == "no_prof")
+            if not hideByProfit and not hideByKnown then
                 table.insert(list, data)
             end
         end
     end
 
     table.sort(list, function (a, b)
+        local aLearned = (a.learnedState ~= "unknown" and a.learnedState ~= "no_prof")
+        local bLearned = (b.learnedState ~= "unknown" and b.learnedState ~= "no_prof")
+        if aLearned ~= bLearned then
+            return aLearned
+        end
         if profSortMode == "profit" then
             if (a.profit ~= nil) ~= (b.profit ~= nil) then
                 return a.profit ~= nil
@@ -2095,11 +2116,11 @@ function refreshProfessions (onlyIfShown)
         profRows[idx]:Hide()
     end
     profContent:SetHeight(math.max(1, #list * profRowHeight))
-    local statusText = profitableCount .. " profitable / " .. totalCount .. " recipes"
+    local statusText = profitableCount .. "/" .. totalCount .. " prof."
     if not isProfLearned then
         statusText = statusText .. " (unlearned)"
     elseif not hasKnownScan then
-        statusText = statusText .. " (open " .. profName .. " once to scan)"
+        statusText = statusText .. " (open once)"
     end
     profStatusLabel:SetText(statusText)
 end
