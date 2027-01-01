@@ -40,6 +40,9 @@ end
 if not CraftBasketDB.lastProfession then
     CraftBasketDB.lastProfession = "Alchemy"
 end
+if not CraftBasketDB.lastProfByChar then
+    CraftBasketDB.lastProfByChar = {}
+end
 if not CraftBasketDB.knownRecipes then
     CraftBasketDB.knownRecipes = {}
 end
@@ -459,6 +462,9 @@ local function finishCheck ()
     priceCheck = nil
     checkButton:SetEnabled(true)
     refreshList()
+    if refreshProfessions then
+        refreshProfessions(true)
+    end
 end
 local function sendCheck ()
     local thisCheck = priceCheck
@@ -518,6 +524,30 @@ checkButton:SetScript("OnClick", function (self)
     checkWatcher:RegisterEvent("AUCTION_HOUSE_BROWSE_RESULTS_ADDED")
     sendCheck()
 end)
+
+local function checkSpecificItemIDs (itemIDs)
+    if priceCheck then
+        print("CraftBasket: A price check is already running.")
+        return
+    end
+    local keys, wanted = {}, {}
+    for _, itemID in ipairs(itemIDs) do
+        if itemID and not wanted[itemID] then
+            table.insert(keys, C_AuctionHouse.MakeItemKey(itemID))
+            wanted[itemID] = true
+        end
+    end
+    if #keys == 0 then
+        print("CraftBasket: No known item IDs to check for this recipe.")
+        return
+    end
+    priceCheck = {keys = keys, wanted = wanted, prices = {}, try = 0}
+    checkButton:SetEnabled(false)
+    checkWatcher:RegisterEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    checkWatcher:RegisterEvent("AUCTION_HOUSE_BROWSE_RESULTS_ADDED")
+    sendCheck()
+    print("CraftBasket: Checking prices for " .. #keys .. " item(s)...")
+end
 
 local importCSV = createFlatButton(listPanel, isClassic and 24 or 58, 22, isClassic and "v" or "Import")
 importCSV:SetPoint("LEFT", scanButton, "RIGHT", 4, 0)
@@ -1245,20 +1275,20 @@ phRecipe:SetPoint("LEFT", profHeader, "LEFT", 28, 0)
 phRecipe:SetText("Recipe")
 
 local phProfit = profHeader:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-phProfit:SetPoint("RIGHT", profHeader, "RIGHT", -52, 0)
-phProfit:SetWidth(68)
+phProfit:SetPoint("RIGHT", profHeader, "RIGHT", -86, 0)
+phProfit:SetWidth(64)
 phProfit:SetJustifyH("RIGHT")
 phProfit:SetText("Profit")
 
 local phSell = profHeader:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-phSell:SetPoint("RIGHT", phProfit, "LEFT", -6, 0)
-phSell:SetWidth(64)
+phSell:SetPoint("RIGHT", phProfit, "LEFT", -4, 0)
+phSell:SetWidth(58)
 phSell:SetJustifyH("RIGHT")
 phSell:SetText("Sell")
 
 local phCost = profHeader:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-phCost:SetPoint("RIGHT", phSell, "LEFT", -6, 0)
-phCost:SetWidth(64)
+phCost:SetPoint("RIGHT", phSell, "LEFT", -4, 0)
+phCost:SetWidth(58)
 phCost:SetJustifyH("RIGHT")
 phCost:SetText("Cost")
 
@@ -1370,6 +1400,10 @@ for idx, pName in ipairs(PROFESSION_ORDER) do
     mRow.text:SetPoint("LEFT", mRow, "LEFT", 6, 0)
     mRow.text:SetJustifyH("LEFT")
     mRow:SetScript("OnClick", function ()
+        local charKey = getCharKey()
+        if charKey then
+            CraftBasketDB.lastProfByChar[charKey] = pName
+        end
         CraftBasketDB.lastProfession = pName
         profDropBtn:SetText(pName)
         profMenu:Hide()
@@ -1713,12 +1747,41 @@ profWatcher:SetScript("OnEvent", function ()
     C_Timer.After(0.1, scanCurrentProfession)
 end)
 
+local SECONDARY_PROFS = {
+    ["Cooking"] = true,
+    ["First Aid"] = true,
+    ["Fishing"] = true,
+}
+
+local function getActiveProfession (learned)
+    local charKey = getCharKey()
+    local saved = charKey and CraftBasketDB.lastProfByChar and CraftBasketDB.lastProfByChar[charKey]
+    if saved then
+        return saved
+    end
+    learned = learned or getLearnedProfessions()
+    -- Prefer the character's first learned primary profession
+    for _, p in ipairs(PROFESSION_ORDER) do
+        if learned[p] and not SECONDARY_PROFS[p] then
+            return p
+        end
+    end
+    -- Otherwise fall back to the first learned secondary profession
+    for _, p in ipairs(PROFESSION_ORDER) do
+        if learned[p] then
+            return p
+        end
+    end
+    return CraftBasketDB.lastProfession or "Alchemy"
+end
+
 profDropBtn:SetScript("OnClick", function ()
     if profMenu:IsShown() then
         profMenu:Hide()
         return
     end
     local learned = getLearnedProfessions()
+    local activeProf = getActiveProfession(learned)
     for idx, pName in ipairs(PROFESSION_ORDER) do
         local list = getMergedRecipesForProf(pName)
         local cnt = #list
@@ -1727,7 +1790,7 @@ profDropBtn:SetScript("OnClick", function ()
         profMenuRows[idx].text:SetText(pName .. suffix)
         if not isLearned then
             profMenuRows[idx].text:SetTextColor(0.45, 0.48, 0.54)
-        elseif pName == CraftBasketDB.lastProfession then
+        elseif pName == activeProf then
             profMenuRows[idx].text:SetTextColor(0.898, 0.722, 0.294)
         else
             profMenuRows[idx].text:SetTextColor(0.88, 0.90, 0.95)
@@ -1777,7 +1840,29 @@ local function getOwnedItemCount (itemID)
     return 0
 end
 
-local function evaluateRecipe (recipe, nameIndex, ahCut)
+local function buildRecipeIndex (learnedProfs)
+    local idx = {}
+    for _, pName in ipairs(PROFESSION_ORDER) do
+        local isLearned = learnedProfs and learnedProfs[pName]
+        local recipes = getMergedRecipesForProf(pName)
+        for _, r in ipairs(recipes) do
+            if r.mats and #r.mats > 0 then
+                local key = r.name:lower()
+                if not idx[key] or (isLearned and not idx[key].isLearned) then
+                    idx[key] = { recipe = r, prof = pName, isLearned = isLearned }
+                end
+            end
+        end
+    end
+    return idx
+end
+
+local function evaluateRecipe (recipe, nameIndex, ahCut, recipeIndex, learnedProfs, visiting, depth)
+    depth = depth or 0
+    visiting = visiting or {}
+    local selfKey = recipe.name:lower()
+    visiting[selfKey] = true
+
     local outputQty = recipe.outputQty or 1
     local outputID = recipe.outputID or lookupRecipeItemID(recipe.name, nameIndex)
     local outputPrice = outputID and getPrice(outputID) or nil
@@ -1785,6 +1870,7 @@ local function evaluateRecipe (recipe, nameIndex, ahCut)
     local netSell = grossSell and math.floor(grossSell * (ahCut and 0.95 or 1.0) + 0.5) or nil
 
     local matCost = 0
+    local totalSubSavings = 0
     local missingMats = 0
     local hasPricedMat = false
     local matDetails = {}
@@ -1807,6 +1893,28 @@ local function evaluateRecipe (recipe, nameIndex, ahCut)
                 mPrice = ahPrice
             end
             local mTotal = mPrice and (mPrice * qty) or nil
+
+            -- Sub-craft vs. buy check (only for learned professions, max depth 3)
+            local subCraftUnit, subCraftProf, subCraftSavings = nil, nil, nil
+            local matKey = mat.name:lower()
+            if not isBoP and recipeIndex and depth < 3 and not visiting[matKey] then
+                local subEntry = recipeIndex[matKey]
+                if subEntry and subEntry.isLearned then
+                    local subEval = evaluateRecipe(subEntry.recipe, nameIndex, ahCut, recipeIndex, learnedProfs, visiting, depth + 1)
+                    if subEval.matCost then
+                        local unitCost = subEval.matCost / math.max(1, subEval.outputQty)
+                        if not mPrice or unitCost < mPrice then
+                            subCraftUnit = unitCost
+                            subCraftProf = subEntry.prof
+                            if mPrice then
+                                subCraftSavings = (mPrice - unitCost) * qty
+                                totalSubSavings = totalSubSavings + subCraftSavings
+                            end
+                        end
+                    end
+                end
+            end
+
             if isBoP then
                 table.insert(bopMissing, qty .. "x " .. mat.name)
             elseif mTotal then
@@ -1824,12 +1932,19 @@ local function evaluateRecipe (recipe, nameIndex, ahCut)
                 lineTotal = mTotal,
                 isBoP = isBoP,
                 isVendor = isVendor,
+                subCraftUnit = subCraftUnit,
+                subCraftProf = subCraftProf,
+                subCraftSavings = subCraftSavings,
             })
         end
     end
 
+    visiting[selfKey] = nil
+
     local completeCost = (missingMats == 0 and hasPricedMat) and matCost or (missingMats == 0 and 0 or nil)
     local profit = (netSell and completeCost) and (netSell - completeCost) or nil
+    local roi = (profit and completeCost and completeCost > 0) and (profit / completeCost * 100) or nil
+    local costWithSubs = (completeCost and totalSubSavings > 0) and (completeCost - totalSubSavings) or nil
 
     return {
         recipe = recipe,
@@ -1838,9 +1953,12 @@ local function evaluateRecipe (recipe, nameIndex, ahCut)
         grossSell = grossSell,
         netSell = netSell,
         matCost = completeCost,
+        costWithSubs = costWithSubs,
+        totalSubSavings = totalSubSavings,
         partialCost = matCost,
         missingMats = missingMats,
         profit = profit,
+        roi = roi,
         matDetails = matDetails,
         bopMissing = bopMissing,
     }
@@ -1887,10 +2005,21 @@ local function showRecipeTooltip (frame, data)
             right = "|cffeda55fno price|r"
         end
         GameTooltip:AddDoubleLine(left, right, 0.9, 0.9, 0.9, 1, 1, 1)
+        if m.subCraftUnit then
+            local subTotal = m.subCraftUnit * need
+            local subRight = formatCompactCopper(subTotal, false)
+            if m.subCraftSavings and m.subCraftSavings > 0 then
+                subRight = subRight .. " |cff4ade80(save " .. formatCompactCopper(m.subCraftSavings * mult, false) .. ")|r"
+            end
+            GameTooltip:AddDoubleLine("    -> Craft (" .. m.subCraftProf .. "):", subRight, 0.45, 0.85, 0.65, 1, 1, 1)
+        end
     end
     GameTooltip:AddLine(" ")
     local costText = data.matCost and formatCompactCopper(data.matCost * mult, false) or (data.partialCost > 0 and ("~" .. formatCompactCopper(data.partialCost * mult, false) .. " (+" .. data.missingMats .. " missing)") or "|cff7c8294no price|r")
     GameTooltip:AddDoubleLine("Craft Cost:", costText, 0.75, 0.78, 0.85, 1, 1, 1)
+    if data.costWithSubs then
+        GameTooltip:AddDoubleLine("With Sub-Crafts:", formatCompactCopper(data.costWithSubs * mult, false), 0.45, 0.85, 0.65, 1, 1, 1)
+    end
     if data.grossSell then
         GameTooltip:AddDoubleLine("AH Value:", formatCompactCopper(data.grossSell * mult, false), 0.75, 0.78, 0.85, 1, 1, 1)
         if CraftBasketDB.profAhCut then
@@ -1900,11 +2029,70 @@ local function showRecipeTooltip (frame, data)
         GameTooltip:AddDoubleLine("AH Value:", "|cff7c8294no price|r", 0.75, 0.78, 0.85, 1, 1, 1)
     end
     if data.profit ~= nil then
-        GameTooltip:AddDoubleLine("Net Profit:", formatCompactCopper(data.profit * mult, true), 0.9, 0.9, 0.9, 1, 1, 1)
+        local profitText = formatCompactCopper(data.profit * mult, true)
+        if data.roi ~= nil then
+            local roiColor = (data.roi >= 0) and "|cff4ade80" or "|cffff5555"
+            local sign = data.roi > 0 and "+" or ""
+            profitText = profitText .. " " .. roiColor .. string.format("(%s%.0f%%)", sign, data.roi) .. "|r"
+        end
+        GameTooltip:AddDoubleLine("Net Profit:", profitText, 0.9, 0.9, 0.9, 1, 1, 1)
     end
     GameTooltip:AddLine(" ")
-    GameTooltip:AddLine(mult > 1 and ("Click Add to put mats for " .. mult .. " crafts on your Shopping List.") or "Click Add to put AH materials on your Shopping List.", 0.6, 0.65, 0.75)
+    GameTooltip:AddLine("Add: append • Load: replace list • Right-click: check prices", 0.6, 0.65, 0.75)
     GameTooltip:Show()
+end
+
+StaticPopupDialogs["CRAFTBASKET_LOAD_RECIPE"] = {
+    text = "Replace your current shopping list with materials for %s?",
+    button1 = "Yes",
+    button2 = "No",
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    OnAccept = function (self, data)
+        CraftBasketDB.list = data.items
+        CraftBasketDB.pendingBoP = data.bopMap or {}
+        refreshList()
+        ShowTab(1)
+        print("CraftBasket: Loaded mats for " .. data.label .. " into Shopping List.")
+        if data.bopMap and next(data.bopMap) then
+            StaticPopup_Show("CRAFTBASKET_MISSING_BOP", formatBoPLines(data.bopMap))
+        end
+    end,
+}
+
+local function buildRecipeMatItems (d, mult)
+    local skipOwned = CraftBasketDB.profSkipOwned
+    local items, byID, bopLines = {}, {}, {}
+    local skippedOwned = 0
+    for _, m in ipairs(d.matDetails) do
+        local need = m.qty * mult
+        local owned = m.itemID and getOwnedItemCount(m.itemID) or 0
+        local toBuy = skipOwned and math.max(0, need - owned) or need
+        if m.isBoP then
+            if toBuy > 0 then
+                table.insert(bopLines, toBuy .. "x " .. m.name)
+            end
+        elseif m.itemID then
+            if toBuy > 0 then
+                if not CraftBasketDB.names[m.itemID] then
+                    CraftBasketDB.names[m.itemID] = m.name
+                end
+                if byID[m.itemID] then
+                    byID[m.itemID].qty = byID[m.itemID].qty + toBuy
+                else
+                    local entry = { itemID = m.itemID, qty = toBuy }
+                    table.insert(items, entry)
+                    byID[m.itemID] = entry
+                end
+            else
+                skippedOwned = skippedOwned + 1
+            end
+        else
+            print("CraftBasket: Material not found yet:", m.name)
+        end
+    end
+    return items, bopLines, skippedOwned
 end
 
 local function createProfRow (index)
@@ -1921,27 +2109,30 @@ local function createProfRow (index)
     row.icon:SetPoint("LEFT", row, "LEFT", 6, 0)
     row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 
-    row.addBtn = createFlatButton(row, 42, 20, "Add")
-    row.addBtn:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+    row.loadBtn = createFlatButton(row, 38, 20, "Load")
+    row.loadBtn:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+
+    row.addBtn = createFlatButton(row, 36, 20, "Add")
+    row.addBtn:SetPoint("RIGHT", row.loadBtn, "LEFT", -3, 0)
 
     row.profit = row:CreateFontString(nil, "OVERLAY", isClassic and "GameFontNormalSmall" or "GameFontHighlightSmall")
-    row.profit:SetPoint("RIGHT", row.addBtn, "LEFT", -6, 0)
-    row.profit:SetWidth(68)
+    row.profit:SetPoint("RIGHT", row.addBtn, "LEFT", -5, 0)
+    row.profit:SetWidth(64)
     row.profit:SetJustifyH("RIGHT")
 
     row.sell = row:CreateFontString(nil, "OVERLAY", isClassic and "GameFontNormalSmall" or "GameFontHighlightSmall")
-    row.sell:SetPoint("RIGHT", row.profit, "LEFT", -6, 0)
-    row.sell:SetWidth(64)
+    row.sell:SetPoint("RIGHT", row.profit, "LEFT", -4, 0)
+    row.sell:SetWidth(58)
     row.sell:SetJustifyH("RIGHT")
 
     row.cost = row:CreateFontString(nil, "OVERLAY", isClassic and "GameFontNormalSmall" or "GameFontHighlightSmall")
-    row.cost:SetPoint("RIGHT", row.sell, "LEFT", -6, 0)
-    row.cost:SetWidth(64)
+    row.cost:SetPoint("RIGHT", row.sell, "LEFT", -4, 0)
+    row.cost:SetWidth(58)
     row.cost:SetJustifyH("RIGHT")
 
     row.name = row:CreateFontString(nil, "OVERLAY", isClassic and "GameFontNormalSmall" or "GameFontNormalSmall")
     row.name:SetPoint("LEFT", row.icon, "RIGHT", 6, 0)
-    row.name:SetPoint("RIGHT", row.cost, "LEFT", -6, 0)
+    row.name:SetPoint("RIGHT", row.cost, "LEFT", -5, 0)
     row.name:SetJustifyH("LEFT")
     row.name:SetWordWrap(false)
 
@@ -1962,6 +2153,20 @@ local function createProfRow (index)
             GameTooltip:Hide()
         end
     end)
+    row:SetScript("OnMouseUp", function (self, button)
+        if button == "RightButton" and self.data then
+            local ids = {}
+            if self.data.outputID then
+                table.insert(ids, self.data.outputID)
+            end
+            for _, m in ipairs(self.data.matDetails) do
+                if m.itemID and not m.isBoP and not m.isVendor then
+                    table.insert(ids, m.itemID)
+                end
+            end
+            checkSpecificItemIDs(ids)
+        end
+    end)
 
     row.addBtn:SetScript("OnClick", function ()
         local d = row.data
@@ -1969,30 +2174,11 @@ local function createProfRow (index)
             return
         end
         local mult = math.max(1, profCraftQty or 1)
-        local skipOwned = CraftBasketDB.profSkipOwned
-        local added = 0
-        local skippedOwned = 0
-        local bopLines = {}
-        for _, m in ipairs(d.matDetails) do
-            local need = m.qty * mult
-            local owned = m.itemID and getOwnedItemCount(m.itemID) or 0
-            local toBuy = skipOwned and math.max(0, need - owned) or need
-            if m.isBoP then
-                if toBuy > 0 then
-                    table.insert(bopLines, toBuy .. "x " .. m.name)
-                end
-            elseif m.itemID then
-                if toBuy > 0 then
-                    addItem(m.itemID, toBuy)
-                    added = added + 1
-                else
-                    skippedOwned = skippedOwned + 1
-                end
-            else
-                print("CraftBasket: Material not found yet:", m.name)
-            end
+        local items, bopLines, skippedOwned = buildRecipeMatItems(d, mult)
+        for _, it in ipairs(items) do
+            addItem(it.itemID, it.qty)
         end
-        if added > 0 then
+        if #items > 0 then
             local msg = "CraftBasket: Added mats for " .. mult .. "x " .. d.recipe.name .. " to Shopping List."
             if skippedOwned > 0 then
                 msg = msg .. " (Skipped " .. skippedOwned .. " already owned)"
@@ -2007,6 +2193,37 @@ local function createProfRow (index)
         end
     end)
 
+    row.loadBtn:SetScript("OnClick", function ()
+        local d = row.data
+        if not d then
+            return
+        end
+        local mult = math.max(1, profCraftQty or 1)
+        local items, bopLines, skippedOwned = buildRecipeMatItems(d, mult)
+        if #items == 0 and #bopLines == 0 then
+            if skippedOwned > 0 then
+                print("CraftBasket: You already have all materials in bags/bank for " .. mult .. "x " .. d.recipe.name .. "!")
+            else
+                print("CraftBasket: No Auction House materials found yet for " .. d.recipe.name .. ".")
+            end
+            return
+        end
+        local bopMap = #bopLines > 0 and { [d.recipe.name] = bopLines } or {}
+        local label = mult .. "x " .. d.recipe.name
+        if #CraftBasketDB.list > 0 then
+            StaticPopup_Show("CRAFTBASKET_LOAD_RECIPE", label, nil, { items = items, bopMap = bopMap, label = label })
+        else
+            CraftBasketDB.list = items
+            CraftBasketDB.pendingBoP = bopMap
+            refreshList()
+            ShowTab(1)
+            print("CraftBasket: Loaded mats for " .. label .. " into Shopping List.")
+            if next(bopMap) then
+                StaticPopup_Show("CRAFTBASKET_MISSING_BOP", formatBoPLines(bopMap))
+            end
+        end
+    end)
+
     profRows[index] = row
     return row
 end
@@ -2015,7 +2232,8 @@ function refreshProfessions (onlyIfShown)
     if onlyIfShown and not professionPanel:IsShown() then
         return
     end
-    local profName = CraftBasketDB.lastProfession or "Alchemy"
+    local learnedProfs = getLearnedProfessions()
+    local profName = getActiveProfession(learnedProfs)
     profDropBtn:SetText(profName)
     local raw = getMergedRecipesForProf(profName)
     local nameIndex = buildNameIndex()
@@ -2025,14 +2243,14 @@ function refreshProfessions (onlyIfShown)
     local list = {}
     local totalCount = #raw
     local profitableCount = 0
-    local learnedProfs = getLearnedProfessions()
     local isProfLearned = learnedProfs[profName]
     local knownSet = isProfLearned and getKnownRecipesForProf(profName) or nil
     local hasKnownScan = knownSet and next(knownSet) ~= nil
 
+    local recipeIndex = buildRecipeIndex(learnedProfs)
     for _, recipe in ipairs(raw) do
         if filter == "" or nameMatches(recipe.name, filter) then
-            local data = evaluateRecipe(recipe, nameIndex, ahCut)
+            local data = evaluateRecipe(recipe, nameIndex, ahCut, recipeIndex, learnedProfs, {}, 0)
             if not isProfLearned then
                 data.learnedState = "no_prof"
             elseif hasKnownScan then
@@ -2063,6 +2281,13 @@ function refreshProfessions (onlyIfShown)
             end
             if a.profit and b.profit and a.profit ~= b.profit then
                 return a.profit > b.profit
+            end
+        elseif profSortMode == "roi" then
+            if (a.roi ~= nil) ~= (b.roi ~= nil) then
+                return a.roi ~= nil
+            end
+            if a.roi and b.roi and a.roi ~= b.roi then
+                return a.roi > b.roi
             end
         elseif profSortMode == "cost" then
             if (a.matCost ~= nil) ~= (b.matCost ~= nil) then
@@ -2132,6 +2357,9 @@ profSearchBox:SetScript("OnEscapePressed", function (self) self:ClearFocus() end
 
 profSortBtn:SetScript("OnClick", function ()
     if profSortMode == "profit" then
+        profSortMode = "roi"
+        profSortBtn:SetText("Sort: ROI%")
+    elseif profSortMode == "roi" then
         profSortMode = "cost"
         profSortBtn:SetText("Sort: Cost")
     elseif profSortMode == "cost" then
