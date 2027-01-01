@@ -24,6 +24,9 @@ end
 if not CraftBasketDB.uiTheme then
     CraftBasketDB.uiTheme = "modern"
 end
+if not CraftBasketDB.pendingBoP then
+    CraftBasketDB.pendingBoP = {}
+end
 local isClassic = (CraftBasketDB.uiTheme == "classic")
 local refreshList
 local refreshSavedLists
@@ -261,6 +264,17 @@ local function createFlatInput (parent, height, placeholder)
         local box = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
         box:SetHeight(math.min(20, height or 20))
         box:SetAutoFocus(false)
+        if placeholder then
+            box.placeholder = box:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+            box.placeholder:SetPoint("LEFT", box, "LEFT", 6, 0)
+            box.placeholder:SetPoint("RIGHT", box, "RIGHT", -6, 0)
+            box.placeholder:SetJustifyH("LEFT")
+            box.placeholder:SetWordWrap(false)
+            box.placeholder:SetText(placeholder)
+            box:HookScript("OnTextChanged", function (self)
+                self.placeholder:SetShown(self:GetText() == "")
+            end)
+        end
         return box
     end
     local box = CreateFrame("EditBox", nil, parent, "BackdropTemplate")
@@ -272,6 +286,9 @@ local function createFlatInput (parent, height, placeholder)
     if placeholder then
         box.placeholder = box:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
         box.placeholder:SetPoint("LEFT", box, "LEFT", 8, 0)
+        box.placeholder:SetPoint("RIGHT", box, "RIGHT", -8, 0)
+        box.placeholder:SetJustifyH("LEFT")
+        box.placeholder:SetWordWrap(false)
         box.placeholder:SetText(placeholder)
         box:HookScript("OnTextChanged", function (self)
             self.placeholder:SetShown(self:GetText() == "")
@@ -492,7 +509,7 @@ if not isClassic then
 end
 
 local addItemButton = createFlatButton(listPanel, isClassic and 70 or 52, 22, isClassic and "Add Item" or "Add")
-local textEntryBox = createFlatInput(listPanel, 22, "Search item, paste link, or enter ID...")
+local textEntryBox = createFlatInput(listPanel, 22, isClassic and "Search item..." or "Search item, paste link, or enter ID...")
 if isClassic then
     addItemButton:SetPoint("RIGHT", sortButton, "LEFT", -4, 0)
     textEntryBox:SetPoint("LEFT", listLabel, "RIGHT", 12, 0)
@@ -694,7 +711,7 @@ local function createRow (index)
     row.cost:SetPoint("RIGHT", row.remove, "LEFT", -6, 0)
     row.cost:SetJustifyH("RIGHT")
 
-    row.up = createFlatButton(row, isClassic and 20 or 18, isClassic and 20 or 18, isClassic and "^" or "+")
+    row.up = createFlatButton(row, isClassic and 20 or 18, isClassic and 20 or 18, isClassic and ">" or "+")
     row.up:SetPoint("RIGHT", row, "RIGHT", isClassic and -150 or -125, 0)
     row.up:SetScript("OnClick", function (self)
         setQty(row.itemID, row.qty:GetNumber() + 1)
@@ -741,7 +758,7 @@ local function createRow (index)
     row.qty:SetScript("OnEnterPressed", saveAndNext)
     row.qty:SetScript("OnTabPressed", saveAndNext)
 
-    row.down = createFlatButton(row, isClassic and 20 or 18, isClassic and 20 or 18, isClassic and "v" or "-")
+    row.down = createFlatButton(row, isClassic and 20 or 18, isClassic and 20 or 18, isClassic and "<" or "-")
     row.down:SetPoint("RIGHT", row.qty, "LEFT", isClassic and -8 or -2, 0)
     row.down:SetScript("OnClick", function (self)
         setQty(row.itemID, row.qty:GetNumber() - 1)
@@ -935,7 +952,7 @@ scrollWheel1:SetScrollChild(pasteBox)
 local pasteHint = scrollWheel1:CreateFontString(nil, "OVERLAY", "GameFontDisable")
 pasteHint:SetPoint("TOPLEFT", scrollWheel1, "TOPLEFT", 4, -2)
 pasteHint:SetJustifyH("LEFT")
-pasteHint:SetText("Paste Auctionator export or item list here\n\nClick Import above to close this panel")
+pasteHint:SetText(isClassic and "Paste Auctionator export or item list here\n\nClick the ^ button at the top right to hide this panel" or "Paste Auctionator export or item list here\n\nClick Hide above to close this panel")
 pasteBox:SetScript("OnTextChanged", function (self)
     pasteHint:SetShown(self:GetText() == "") -- Only show the hint while the box is empty
 end)
@@ -967,6 +984,23 @@ importCSV:SetScript("OnClick", function (self)
     end
 end)
 
+local function findBestItemID (text)
+    local exact = findItemID(text)
+    if exact then
+        return exact
+    end
+    local bestID, bestLen
+    for knownID, knownName in pairs(CraftBasketDB.names) do
+        if nameMatches(knownName, text) then
+            if not bestLen or #knownName < bestLen then
+                bestID = knownID
+                bestLen = #knownName
+            end
+        end
+    end
+    return bestID
+end
+
 -- Reads one line of Auctionator's shopping list export: list name^item^item
 -- An item is just a name, or 14 parts with ; between them. The name is part 1 and the amount is part 14
 local function readNamedList (line)
@@ -977,7 +1011,7 @@ local function readNamedList (line)
         local fields = {strsplit(";", parts[index])}
         local name = strtrim(fields[1]):gsub('^"(.*)"$', "%1") -- Quotes mean an exact search
         local qty = math.max(1, tonumber(fields[14]) or 1)
-        local itemID = name ~= "" and findItemID(name)
+        local itemID = name ~= "" and findBestItemID(name)
         if itemID and places[itemID] then -- It's in the list twice, so add the amounts together
             items[places[itemID]].qty = items[places[itemID]].qty + qty
         elseif itemID then
@@ -1035,28 +1069,75 @@ local function importNamedLists (lines)
     end
 end
 
+local function splitCSVLine (line)
+    local cols = {}
+    local i = 1
+    local len = #line
+    while i <= len do
+        if line:sub(i, i) == '"' then
+            local close = line:find('"', i + 1, true)
+            if close then
+                table.insert(cols, line:sub(i + 1, close - 1))
+                i = close + 1
+                if line:sub(i, i) == "," then
+                    i = i + 1
+                end
+            else
+                table.insert(cols, line:sub(i + 1))
+                break
+            end
+        else
+            local comma = line:find(",", i, true)
+            if comma then
+                table.insert(cols, line:sub(i, comma - 1))
+                i = comma + 1
+            else
+                table.insert(cols, line:sub(i))
+                break
+            end
+        end
+    end
+    return cols
+end
+
 importButton:SetScript("OnClick", function (self)
     local text = pasteBox:GetText()
     local namedLists = {}
+    local csvNameCol = nil
     for line in text:gmatch("[^\r\n]+") do
         if line:find("^", 1, true) then -- Only named lists have a ^ in them
             table.insert(namedLists, line)
+        elseif line:find(",", 1, true) and line:find('"Name"', 1, true) then
+            local cols = splitCSVLine(line)
+            for idx, col in ipairs(cols) do
+                if col == "Name" then
+                    csvNameCol = idx
+                    break
+                end
+            end
         else
-            -- An export line (10,"Linen Cloth") starts with the price. Any other line is a name, with or without an amount
-            local name = line:match('^%d+,"(.-)"') or line:match("^%s*(.-)%s*$")
-            local itemID = findItemID(name)
+            local name
+            if csvNameCol and line:find(",", 1, true) then
+                local cols = splitCSVLine(line)
+                name = cols[csvNameCol] or ""
+            else
+                -- Handles Auctionator CSV rows without header (e.g. 8075,"Mighty Rage Potion",51,"",552) or plain/quoted names
+                name = line:match('^[^,]*,"(.-)"') or line:match('^%s*(.-)%s*$'):gsub('^"(.-)"$', "%1")
+            end
+            name = strtrim(name)
+            local itemID = name ~= "" and findBestItemID(name)
             local qty = 1
-            if not itemID then
+            if not itemID and name ~= "" then
                 local amount, rest = name:match("^(%d+)%s*x?%s+(.+)$") -- 10 Linen Cloth, or 10x Linen Cloth
                 if amount then
                     qty = math.max(1, tonumber(amount))
-                    name = rest
-                    itemID = findItemID(name)
+                    name = strtrim(rest)
+                    itemID = findBestItemID(name)
                 end
             end
             if itemID then
                 addItem(itemID, qty)
-            elseif name:match('^[^"]') then -- Leaves out empty lines and the export's header row
+            elseif name ~= "" then
                 print("CraftBasket: Item was not found:", name)
             end
         end
@@ -1086,6 +1167,11 @@ local savedPanel = CreateFrame("Frame", nil, mainFrame)
 savedPanel:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 10, isClassic and -30 or -64)
 savedPanel:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -10, 10)
 
+local enchantsPanel = CreateFrame("Frame", nil, mainFrame)
+enchantsPanel:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 10, isClassic and -30 or -64)
+enchantsPanel:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -10, 10)
+enchantsPanel:Hide()
+
 local listNameBox
 local saveButton = createFlatButton(savedPanel, isClassic and 70 or 64, 22, "Save", "primary")
 if isClassic then
@@ -1093,12 +1179,12 @@ if isClassic then
     savedLabel:SetPoint("LEFT", savedPanel, "TOPLEFT", 5, -12)
     savedLabel:SetText("Saved Lists")
     saveButton:SetPoint("RIGHT", savedPanel, "TOPRIGHT", -4, -12)
-    listNameBox = createFlatInput(savedPanel, 20)
+    listNameBox = createFlatInput(savedPanel, 20, "Enter a name for your list")
     listNameBox:SetPoint("LEFT", savedLabel, "RIGHT", 12, 0)
     listNameBox:SetPoint("RIGHT", saveButton, "LEFT", -8, 0)
 else
     saveButton:SetPoint("TOPRIGHT", savedPanel, "TOPRIGHT", 0, 0)
-    listNameBox = createFlatInput(savedPanel, 22, "New saved list name...")
+    listNameBox = createFlatInput(savedPanel, 22, "Enter a name for your list")
     listNameBox:SetPoint("TOPLEFT", savedPanel, "TOPLEFT", 0, 0)
     listNameBox:SetPoint("RIGHT", saveButton, "LEFT", -6, 0)
 end
@@ -1139,14 +1225,15 @@ if isClassic then
     mainFrame.title:SetText("CraftBasket")
 
     local tabButton = CreateFrame("Button", nil, mainFrame, "UIPanelButtonTemplate")
-    tabButton:SetPoint("CENTER", mainFrame, "TOP", 0, -11)
-    tabButton:SetSize(160, 18)
+    tabButton:SetPoint("TOP", mainFrame, "TOP", 30, -2)
+    tabButton:SetSize(120, 18)
     tabButton:SetText("Professions")
 
     function ShowTab (tabNumber)
         listPanel:SetShown(tabNumber == 1)
         professionPanel:SetShown(tabNumber == 2)
         savedPanel:SetShown(tabNumber == 3)
+        enchantsPanel:SetShown(tabNumber == 4)
         if tabNumber == 1 then
             tabButton:SetText("Professions")
         else
@@ -1173,6 +1260,22 @@ if isClassic then
         end
     end)
     addViewedButton:SetPoint("LEFT", savedListsButton, "RIGHT", 4, 0)
+
+    local enchantsButton = createFlatButton(mainFrame, 70, 18, "Enchants")
+    enchantsButton:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 92, -2)
+    enchantsButton:SetScript("OnClick", function ()
+        if enchantsPanel:IsShown() then
+            ShowTab(1)
+        else
+            ShowTab(4)
+        end
+    end)
+
+    local themeButton = createFlatButton(mainFrame, 92, 18, "Theme: Classic")
+    themeButton:SetPoint("LEFT", enchantsButton, "RIGHT", 4, 0)
+    themeButton:SetScript("OnClick", function ()
+        switchTheme()
+    end)
 else
     mainFrame.title = headerBar:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     mainFrame.title:SetPoint("LEFT", headerBar, "LEFT", 10, 0)
@@ -1181,7 +1284,7 @@ else
 
     mainFrame.version = headerBar:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     mainFrame.version:SetPoint("LEFT", mainFrame.title, "RIGHT", 6, 0)
-    mainFrame.version:SetText("v1.4.2")
+    mainFrame.version:SetText("v1.5")
 
     local function createTabButton (parent, text, width)
         local tab = CreateFrame("Button", nil, parent)
@@ -1198,12 +1301,20 @@ else
         return tab
     end
 
-    local tabShopping = createTabButton(tabBar, "Shopping List", 110)
+    local tabShopping = createTabButton(tabBar, "Shopping List", 86)
     tabShopping:SetPoint("LEFT", tabBar, "LEFT", 6, 0)
-    local tabSaved = createTabButton(tabBar, "Saved Lists", 100)
-    tabSaved:SetPoint("LEFT", tabShopping, "RIGHT", 4, 0)
-    local tabProfessions = createTabButton(tabBar, "Professions", 96)
-    tabProfessions:SetPoint("LEFT", tabSaved, "RIGHT", 4, 0)
+    local tabSaved = createTabButton(tabBar, "Saved Lists", 78)
+    tabSaved:SetPoint("LEFT", tabShopping, "RIGHT", 2, 0)
+    local tabProfessions = createTabButton(tabBar, "Professions", 74)
+    tabProfessions:SetPoint("LEFT", tabSaved, "RIGHT", 2, 0)
+    local tabEnchants = createTabButton(tabBar, "Enchants", 66)
+    tabEnchants:SetPoint("LEFT", tabProfessions, "RIGHT", 2, 0)
+
+    local themeButton = createFlatButton(tabBar, 90, 20, "Theme: Modern")
+    themeButton:SetPoint("RIGHT", tabBar, "RIGHT", -6, 0)
+    themeButton:SetScript("OnClick", function ()
+        switchTheme()
+    end)
 
     local function setTabActive (tab, active)
         tab.line:SetShown(active)
@@ -1218,9 +1329,11 @@ else
         listPanel:SetShown(tabNumber == 1)
         professionPanel:SetShown(tabNumber == 2)
         savedPanel:SetShown(tabNumber == 3)
+        enchantsPanel:SetShown(tabNumber == 4)
         setTabActive(tabShopping, tabNumber == 1)
         setTabActive(tabProfessions, tabNumber == 2)
         setTabActive(tabSaved, tabNumber == 3)
+        setTabActive(tabEnchants, tabNumber == 4)
     end
 
     tabShopping:SetScript("OnClick", function () ShowTab(1) end)
@@ -1232,6 +1345,7 @@ else
             StaticPopup_Show("CRAFTBASKET_SAVED_HELP")
         end
     end)
+    tabEnchants:SetScript("OnClick", function () ShowTab(4) end)
 end
 
 StaticPopupDialogs["CRAFTBASKET_SAVED_HELP"] = {
@@ -1282,6 +1396,15 @@ local function stopBuying ()
     if buyAll and not nextToBuy() then
         buyAll = nil
         print("CraftBasket: Buy All is done. Items still on your list:", #CraftBasketDB.list)
+        if CraftBasketDB.pendingBoP and next(CraftBasketDB.pendingBoP) then
+            local lines = {}
+            for enchantName, bopList in pairs(CraftBasketDB.pendingBoP) do
+                table.insert(lines, enchantName .. ":\n  - " .. table.concat(bopList, "\n  - "))
+            end
+            table.sort(lines)
+            CraftBasketDB.pendingBoP = {}
+            StaticPopup_Show("CRAFTBASKET_MISSING_BOP", table.concat(lines, "\n\n"))
+        end
     end
     if buyAll then
         local left = 0
@@ -1679,12 +1802,6 @@ exportAllButton:SetScript("OnClick", function (self)
     end
 end)
 
-local themeButton = createFlatButton(savedPanel, 108, 22, isClassic and "Theme: Classic" or "Theme: Modern")
-themeButton:SetPoint("LEFT", exportAllButton, "RIGHT", 6, 0)
-themeButton:SetScript("OnClick", function ()
-    switchTheme()
-end)
-
 local function AttachToAH ()
     mainFrame:SetParent(AuctionHouseFrame)
     mainFrame:SetFrameStrata("HIGH")
@@ -1893,6 +2010,33 @@ local function importConsumablePresets (classToken, allowedNames, setAuto)
     end
 end
 
+StaticPopupDialogs["CRAFTBASKET_CHOOSE_THEME"] = {
+    text = "Choose your CraftBasket UI style:\n\nModern (dark-slate) or Classic (Blizzard frame)?\n\nYou can change this anytime in Saved Lists or with /cbasket theme.",
+    button1 = "Modern",
+    button2 = "Classic",
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = false,
+    OnAccept = function (self, data)
+        CraftBasketDB.chosenTheme = true
+        CraftBasketDB.uiTheme = "modern"
+        if isClassic then
+            StaticPopup_Show("CRAFTBASKET_RELOAD_THEME", "Modern")
+        elseif data and data.showPresets then
+            data.showPresets()
+        end
+    end,
+    OnCancel = function (self, data)
+        CraftBasketDB.chosenTheme = true
+        CraftBasketDB.uiTheme = "classic"
+        if not isClassic then
+            StaticPopup_Show("CRAFTBASKET_RELOAD_THEME", "Classic")
+        elseif data and data.showPresets then
+            data.showPresets()
+        end
+    end,
+}
+
 StaticPopupDialogs["CRAFTBASKET_CONSUMABLE_PRESETS"] = {
     text = "Welcome to CraftBasket!\n\nWould you like to use predetermined %s consumable lists (from wowsims/forever) in your Saved Lists?",
     button1 = "My Spec",
@@ -1923,32 +2067,477 @@ loginWatcher:SetScript("OnEvent", function (self)
     end
     local name = UnitName("player")
     local realm = GetRealmName()
-    if not name or not realm then
-        return
-    end
-    local charKey = name .. "-" .. realm
-    if CraftBasketDB.promptedChars[charKey] then
-        return
-    end
+    local charKey = (name and realm) and (name .. "-" .. realm) or nil
     local localizedClass, classToken = UnitClass("player")
-    if not classToken or not ns.ConsumablePresets or not ns.ConsumablePresets[classToken] then
-        return
+
+    local function showPresetsIfNeeded ()
+        if not charKey or CraftBasketDB.promptedChars[charKey] then
+            return
+        end
+        if not classToken or not ns.ConsumablePresets or not ns.ConsumablePresets[classToken] then
+            return
+        end
+        local specName, allowedNames = detectPlayerSpecPresets(classToken)
+        local label = localizedClass or classToken
+        if specName and allowedNames then
+            label = label .. " (" .. specName .. ")"
+            StaticPopupDialogs["CRAFTBASKET_CONSUMABLE_PRESETS"].button1 = "My Spec"
+        else
+            StaticPopupDialogs["CRAFTBASKET_CONSUMABLE_PRESETS"].button1 = "My Class"
+        end
+        StaticPopup_Show("CRAFTBASKET_CONSUMABLE_PRESETS", label, nil, {
+            charKey = charKey,
+            classToken = classToken,
+            allowedNames = allowedNames,
+        })
     end
+
     C_Timer.After(1, function ()
-        if not CraftBasketDB.promptedChars[charKey] then
-            local specName, allowedNames = detectPlayerSpecPresets(classToken)
-            local label = localizedClass or classToken
-            if specName and allowedNames then
-                label = label .. " (" .. specName .. ")"
-                StaticPopupDialogs["CRAFTBASKET_CONSUMABLE_PRESETS"].button1 = "My Spec"
-            else
-                StaticPopupDialogs["CRAFTBASKET_CONSUMABLE_PRESETS"].button1 = "My Class"
-            end
-            StaticPopup_Show("CRAFTBASKET_CONSUMABLE_PRESETS", label, nil, {
-                charKey = charKey,
-                classToken = classToken,
-                allowedNames = allowedNames,
+        if not CraftBasketDB.chosenTheme then
+            StaticPopup_Show("CRAFTBASKET_CHOOSE_THEME", nil, nil, {
+                showPresets = showPresetsIfNeeded,
             })
+        else
+            showPresetsIfNeeded()
         end
     end)
+end)
+
+-- Enchants window: per-slot dropdowns prioritized for the player's specialization
+local function getActiveEnchantWeights ()
+    local localizedClass, classToken = UnitClass("player")
+    if not classToken or not ns.SpecEnchantWeights then
+        return (localizedClass or "Unknown"), nil
+    end
+    local specName, allowedNames = detectPlayerSpecPresets(classToken)
+    local label = localizedClass or classToken
+    if specName and allowedNames then
+        label = label .. " (" .. specName .. ")"
+        local merged = {}
+        local found = false
+        for presetName in pairs(allowedNames) do
+            local w = ns.SpecEnchantWeights[presetName]
+            if w then
+                found = true
+                for stat, weight in pairs(w) do
+                    merged[stat] = math.max(merged[stat] or 0, weight)
+                end
+            end
+        end
+        if found then
+            return label, merged
+        end
+    end
+    local fallbackName = ns.ClassEnchantFallback and ns.ClassEnchantFallback[classToken]
+    return label, fallbackName and ns.SpecEnchantWeights[fallbackName] or nil
+end
+
+local function scoreEnchant (enchant, weights)
+    if not weights or not enchant.stats then
+        return 0
+    end
+    local score = 0
+    for stat, val in pairs(enchant.stats) do
+        local w = weights[stat]
+        if w then
+            score = score + val * w
+        end
+    end
+    return score
+end
+
+local function getSortedEnchantsForSlot (slot, weights)
+    local raw = ns.EnchantsBySlot and ns.EnchantsBySlot[slot] or {}
+    local list = {}
+    for _, e in ipairs(raw) do
+        table.insert(list, {
+            enchant = e,
+            score = scoreEnchant(e, weights),
+        })
+    end
+    table.sort(list, function (a, b)
+        local aMatch = a.score > 0
+        local bMatch = b.score > 0
+        if aMatch ~= bMatch then
+            return aMatch
+        end
+        if a.score ~= b.score then
+            return a.score > b.score
+        end
+        if a.enchant.lvl ~= b.enchant.lvl then
+            return a.enchant.lvl > b.enchant.lvl
+        end
+        return a.enchant.name < b.enchant.name
+    end)
+    return list
+end
+
+local enchantsSpecLabel = enchantsPanel:CreateFontString(nil, "OVERLAY", isClassic and "GameFontNormal" or "GameFontDisableSmall")
+enchantsSpecLabel:SetPoint("TOPLEFT", enchantsPanel, "TOPLEFT", isClassic and 5 or 2, isClassic and -6 or -2)
+
+local enchantsBox = createBox(enchantsPanel, 0.063, 0.075, 0.102, 1, 0.176, 0.196, 0.251, 1)
+enchantsBox:SetPoint("TOPLEFT", enchantsPanel, "TOPLEFT", isClassic and 4 or 0, isClassic and -26 or -22)
+enchantsBox:SetPoint("BOTTOMRIGHT", enchantsPanel, "BOTTOMRIGHT", isClassic and -4 or 0, 30)
+
+local enchantsScroll = CreateFrame("ScrollFrame", nil, enchantsBox, "UIPanelScrollFrameTemplate")
+enchantsScroll:SetPoint("TOPLEFT", enchantsBox, "TOPLEFT", isClassic and 3 or 4, isClassic and -6 or -4)
+enchantsScroll:SetPoint("BOTTOMRIGHT", enchantsBox, "BOTTOMRIGHT", isClassic and -31 or -26, isClassic and 6 or 4)
+
+local enchantsContent = CreateFrame("Frame", nil, enchantsScroll)
+enchantsContent:SetSize(rowWidth, 1)
+enchantsScroll:SetScrollChild(enchantsContent)
+
+-- Shared dropdown menu for enchant slot selection
+local enchantMenu = createBox(enchantsPanel, 0.07, 0.08, 0.11, 0.99, 0.28, 0.32, 0.42, 1)
+enchantMenu:SetSize(360, 200)
+enchantMenu:SetFrameStrata("DIALOG")
+enchantMenu:SetFixedFrameStrata(true)
+enchantMenu:Hide()
+
+local enchantMenuScroll = CreateFrame("ScrollFrame", nil, enchantMenu, "UIPanelScrollFrameTemplate")
+enchantMenuScroll:SetPoint("TOPLEFT", enchantMenu, "TOPLEFT", 4, -4)
+enchantMenuScroll:SetPoint("BOTTOMRIGHT", enchantMenu, "BOTTOMRIGHT", -26, 4)
+
+local enchantMenuContent = CreateFrame("Frame", nil, enchantMenuScroll)
+enchantMenuContent:SetSize(346, 1)
+enchantMenuScroll:SetScrollChild(enchantMenuContent)
+
+local enchantMenuRows = {}
+local selectedEnchants = {}
+local slotRows = {}
+local activeMenuSlot = nil
+
+local function formatEnchantLabel (enchant, isMatch)
+    local text = enchant.name
+    if enchant.statsText and enchant.statsText ~= "" then
+        text = text .. " (" .. enchant.statsText .. ")"
+    end
+    if isMatch then
+        text = "* " .. text
+    end
+    return text
+end
+
+local function resolveEnchantItemID (enchant)
+    if not enchant then
+        return nil
+    end
+    if enchant.itemID then
+        return enchant.itemID
+    end
+    local id = findItemID("Scroll of " .. enchant.name) or findItemID(enchant.name)
+    if id then
+        return id
+    end
+    return nil
+end
+
+local function updateSlotRowDisplay (slotRow)
+    local sel = selectedEnchants[slotRow.slot]
+    if sel then
+        local enchant = sel.enchant
+        slotRow.dropText:SetText(formatEnchantLabel(enchant, sel.score > 0))
+        if sel.score > 0 then
+            slotRow.dropText:SetTextColor(0.898, 0.722, 0.294)
+        else
+            slotRow.dropText:SetTextColor(0.82, 0.85, 0.90)
+        end
+        local itemID = resolveEnchantItemID(enchant)
+        local mats = ns.EnchantMats and ns.EnchantMats[enchant.name]
+        if itemID then
+            slotRow.addBtn:SetText("Add")
+            slotRow.addBtn:SetEnabled(true)
+        elseif mats then
+            slotRow.addBtn:SetText("Add")
+            slotRow.addBtn:SetEnabled(true)
+        else
+            slotRow.addBtn:SetText("Spell")
+            slotRow.addBtn:SetEnabled(false)
+        end
+    else
+        slotRow.dropText:SetText("None")
+        slotRow.addBtn:SetText("Add")
+        slotRow.addBtn:SetEnabled(false)
+    end
+end
+
+local function openEnchantMenu (slotRow, sortedList)
+    if enchantMenu:IsShown() and activeMenuSlot == slotRow.slot then
+        enchantMenu:Hide()
+        activeMenuSlot = nil
+        return
+    end
+    activeMenuSlot = slotRow.slot
+    enchantMenu:ClearAllPoints()
+    enchantMenu:SetPoint("TOPLEFT", slotRow.dropdown, "BOTTOMLEFT", 0, -2)
+    enchantMenu:SetWidth(math.max(360, slotRow.dropdown:GetWidth()))
+
+    for idx, item in ipairs(sortedList) do
+        local mRow = enchantMenuRows[idx]
+        if not mRow then
+            mRow = CreateFrame("Button", nil, enchantMenuContent)
+            mRow:SetSize(346, 22)
+            mRow:SetPoint("TOPLEFT", enchantMenuContent, "TOPLEFT", 0, -(idx - 1) * 22)
+            mRow:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
+            mRow.text = mRow:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            mRow.text:SetPoint("LEFT", mRow, "LEFT", 6, 0)
+            mRow.text:SetPoint("RIGHT", mRow, "RIGHT", -6, 0)
+            mRow.text:SetJustifyH("LEFT")
+            mRow.text:SetWordWrap(false)
+            mRow:SetScript("OnEnter", function (self)
+                if self.enchantData then
+                    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                    if self.enchantData.enchant.itemID then
+                        GameTooltip:SetItemByID(self.enchantData.enchant.itemID)
+                    else
+                        GameTooltip:SetText(self.enchantData.enchant.name, 1, 0.82, 0)
+                        if self.enchantData.enchant.statsText ~= "" then
+                            GameTooltip:AddLine(self.enchantData.enchant.statsText, 1, 1, 1)
+                        end
+                        GameTooltip:AddLine("Profession Enchant (no AH item)", 0.6, 0.6, 0.6)
+                    end
+                    GameTooltip:Show()
+                end
+            end)
+            mRow:SetScript("OnLeave", function () GameTooltip:Hide() end)
+            mRow:SetScript("OnClick", function (self)
+                selectedEnchants[slotRow.slot] = self.enchantData
+                updateSlotRowDisplay(slotRow)
+                enchantMenu:Hide()
+                activeMenuSlot = nil
+            end)
+            enchantMenuRows[idx] = mRow
+        end
+        mRow.enchantData = item
+        mRow.text:SetText(formatEnchantLabel(item.enchant, item.score > 0))
+        if item.score > 0 then
+            mRow.text:SetTextColor(0.898, 0.722, 0.294)
+        else
+            mRow.text:SetTextColor(0.62, 0.65, 0.72)
+        end
+        mRow:Show()
+    end
+    for idx = #sortedList + 1, #enchantMenuRows do
+        enchantMenuRows[idx]:Hide()
+    end
+    enchantMenuContent:SetHeight(math.max(1, #sortedList * 22))
+    enchantMenuScroll:SetVerticalScroll(0)
+    enchantMenu:Show()
+end
+
+StaticPopupDialogs["CRAFTBASKET_MISSING_BOP"] = {
+    text = "The following item(s) cannot be bought on the Auction House and were left off your list:\n\n%s",
+    button1 = "Got it",
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+}
+
+local function formatBoPLines (bopMap)
+    local lines = {}
+    for enchantName, bopList in pairs(bopMap) do
+        table.insert(lines, enchantName .. ":\n  - " .. table.concat(bopList, "\n  - "))
+    end
+    table.sort(lines)
+    return table.concat(lines, "\n\n")
+end
+
+local function addEnchantEntry (sRow)
+    local sel = selectedEnchants[sRow.slot]
+    if not sel then
+        return
+    end
+    local enchant = sel.enchant
+    local itemID = resolveEnchantItemID(enchant)
+    if itemID then
+        if not CraftBasketDB.names[itemID] then
+            CraftBasketDB.names[itemID] = enchant.name
+        end
+        addItem(itemID, 1)
+        print("CraftBasket: Added " .. enchant.name .. " to Shopping List.")
+    else
+        local mats = ns.EnchantMats and ns.EnchantMats[enchant.name]
+        if mats then
+            local added = 0
+            local bopMissing = {}
+            for _, mat in ipairs(mats) do
+                if ns.BoPReagents and ns.BoPReagents[mat.name] then
+                    table.insert(bopMissing, mat.qty .. "x " .. mat.name)
+                else
+                    local matID = findBestItemID(mat.name)
+                    if matID then
+                        addItem(matID, mat.qty)
+                        added = added + 1
+                    else
+                        print("CraftBasket: Material not found yet:", mat.name)
+                    end
+                end
+            end
+            if added > 0 then
+                print("CraftBasket: Added AH materials for " .. enchant.name .. " to Shopping List.")
+            end
+            if #bopMissing > 0 then
+                CraftBasketDB.pendingBoP[enchant.name] = bopMissing
+                StaticPopup_Show("CRAFTBASKET_MISSING_BOP", formatBoPLines({ [enchant.name] = bopMissing }))
+            end
+        end
+    end
+end
+
+local function refreshEnchantsWindow ()
+    if not ns.EnchantSlots or not ns.EnchantsBySlot then
+        return
+    end
+    local specLabel, weights = getActiveEnchantWeights()
+    enchantsSpecLabel:SetText("Priority: " .. specLabel)
+    enchantMenu:Hide()
+    activeMenuSlot = nil
+
+    for idx, slot in ipairs(ns.EnchantSlots) do
+        local sRow = slotRows[idx]
+        if not sRow then
+            sRow = CreateFrame("Frame", nil, enchantsContent, isClassic and nil or "BackdropTemplate")
+            sRow:SetSize(rowWidth, 30)
+            sRow:SetPoint("TOPLEFT", enchantsContent, "TOPLEFT", 0, -(idx - 1) * 30)
+            if not isClassic then
+                local bg = (idx % 2 == 0) and {0.095, 0.110, 0.150, 0.9} or {0.078, 0.090, 0.125, 0.9}
+                applyBackdrop(sRow, bg[1], bg[2], bg[3], bg[4], 0, 0, 0, 0)
+            end
+            sRow.slotLabel = sRow:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+            sRow.slotLabel:SetPoint("LEFT", sRow, "LEFT", 6, 0)
+            sRow.slotLabel:SetWidth(60)
+            sRow.slotLabel:SetJustifyH("LEFT")
+
+            sRow.addBtn = createFlatButton(sRow, 52, 22, "Add", "primary")
+            sRow.addBtn:SetPoint("RIGHT", sRow, "RIGHT", -4, 0)
+
+            sRow.dropdown = createFlatButton(sRow, 280, 22, "")
+            sRow.dropdown:SetPoint("LEFT", sRow.slotLabel, "RIGHT", 4, 0)
+            sRow.dropdown:SetPoint("RIGHT", sRow.addBtn, "LEFT", -6, 0)
+            sRow.dropText = sRow.dropdown:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            sRow.dropText:SetPoint("LEFT", sRow.dropdown, "LEFT", 8, 0)
+            sRow.dropText:SetPoint("RIGHT", sRow.dropdown, "RIGHT", -18, 0)
+            sRow.dropText:SetJustifyH("LEFT")
+            sRow.dropText:SetWordWrap(false)
+            sRow.dropArrow = sRow.dropdown:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+            sRow.dropArrow:SetPoint("RIGHT", sRow.dropdown, "RIGHT", -6, 0)
+            sRow.dropArrow:SetText("v")
+
+            sRow.addBtn:SetScript("OnClick", function ()
+                addEnchantEntry(sRow)
+            end)
+            sRow.dropdown:SetScript("OnClick", function ()
+                openEnchantMenu(sRow, sRow.sortedList or {})
+            end)
+
+            slotRows[idx] = sRow
+        end
+        sRow.slot = slot
+        sRow.slotLabel:SetText(slot)
+        local sorted = getSortedEnchantsForSlot(slot, weights)
+        sRow.sortedList = sorted
+        if not selectedEnchants[slot] and sorted[1] then
+            selectedEnchants[slot] = sorted[1]
+        end
+        updateSlotRowDisplay(sRow)
+        sRow:Show()
+    end
+    enchantsContent:SetHeight(math.max(1, #ns.EnchantSlots * 30))
+end
+
+enchantsPanel:SetScript("OnShow", refreshEnchantsWindow)
+enchantsPanel:SetScript("OnHide", function ()
+    enchantMenu:Hide()
+    activeMenuSlot = nil
+end)
+
+local function buildSelectedEnchantList ()
+    local items = {}
+    local byID = {}
+    local bopMap = {}
+    if not ns.EnchantSlots then
+        return items, bopMap
+    end
+    local function addToResult (itemID, qty, fallbackName)
+        if not CraftBasketDB.names[itemID] and fallbackName then
+            CraftBasketDB.names[itemID] = fallbackName
+        end
+        rememberName(itemID)
+        if byID[itemID] then
+            byID[itemID].qty = byID[itemID].qty + qty
+        else
+            local entry = { itemID = itemID, qty = qty }
+            table.insert(items, entry)
+            byID[itemID] = entry
+        end
+    end
+    for _, slot in ipairs(ns.EnchantSlots) do
+        local sel = selectedEnchants[slot]
+        if sel and sel.enchant then
+            local enchant = sel.enchant
+            local itemID = resolveEnchantItemID(enchant)
+            if itemID then
+                addToResult(itemID, 1, enchant.name)
+            else
+                local mats = ns.EnchantMats and ns.EnchantMats[enchant.name]
+                if mats then
+                    local bopMissing = {}
+                    for _, mat in ipairs(mats) do
+                        if ns.BoPReagents and ns.BoPReagents[mat.name] then
+                            table.insert(bopMissing, mat.qty .. "x " .. mat.name)
+                        else
+                            local matID = findBestItemID(mat.name)
+                            if matID then
+                                addToResult(matID, mat.qty, mat.name)
+                            end
+                        end
+                    end
+                    if #bopMissing > 0 then
+                        bopMap[enchant.name] = bopMissing
+                    end
+                end
+            end
+        end
+    end
+    return items, bopMap
+end
+
+local function applyEnchantList (items, bopMap)
+    CraftBasketDB.list = items
+    CraftBasketDB.pendingBoP = bopMap or {}
+    refreshList()
+    if mainFrame:IsShown() then
+        ShowTab(1)
+    end
+    print("CraftBasket: Loaded " .. #items .. " enchant item(s) into Shopping List.")
+    if bopMap and next(bopMap) then
+        StaticPopup_Show("CRAFTBASKET_MISSING_BOP", formatBoPLines(bopMap))
+    end
+end
+
+StaticPopupDialogs["CRAFTBASKET_LOAD_ENCHANTS"] = {
+    text = "Replace your current shopping list with your selected enchants?",
+    button1 = "Yes",
+    button2 = "No",
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    OnAccept = function (self, data)
+        applyEnchantList(data.items, data.bopMap)
+    end,
+}
+
+local loadEnchantsBtn = createFlatButton(enchantsPanel, 140, 22, "Load Enchant List", "primary")
+loadEnchantsBtn:SetPoint("BOTTOMRIGHT", enchantsPanel, "BOTTOMRIGHT", isClassic and -4 or 0, isClassic and 4 or 0)
+loadEnchantsBtn:SetScript("OnClick", function ()
+    local items, bopMap = buildSelectedEnchantList()
+    if #items == 0 and not next(bopMap) then
+        print("CraftBasket: None of the currently selected enchants have known Auction House items.")
+        return
+    end
+    if #CraftBasketDB.list > 0 then
+        StaticPopup_Show("CRAFTBASKET_LOAD_ENCHANTS", nil, nil, { items = items, bopMap = bopMap })
+    else
+        applyEnchantList(items, bopMap)
+    end
 end)

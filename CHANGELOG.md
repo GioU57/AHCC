@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.5
+
+### New
+- **Enchants Tab:** Added an **Enchants** tab (panel inside the main window in both Modern and Classic UIs) with per-slot dropdowns across 9 profession slots (`Neck`, `Back`, `Chest`, `Wrist`, `Hands`, `Legs`, `Feet`, `Weapon`, `Ranged`), automatically prioritizing enchants that match your spec's stats (e.g., Strength/AP/Crit/Hit for Warrior DPS) while still listing every enchant below.
+- **100% Profession Enchant Coverage:** Added all 28 AH-buyable Blacksmithing, Engineering, and Leatherworking enhancements and all 178 Enchanting formulas with verified **WoW Forever** / Classic reagents (`EnchantPresets.lua`). Clicking **Add** adds the AH item/scroll if found, or its AH-buyable crafting materials.
+- **Load Enchant List:** One button replaces your Shopping List with all selected enchant items/materials across slots (asking first if your list already has items).
+- **BoP Reagent Reminder Popup:** Excludes non-AH dungeon/world drops (`Blood of Heroes`, `Frayed Abomination Stitching`, `Skin of Shadow`, `Stratholme Holy Water`) from your Shopping List so they never stall **Scan AH** or **Buy All**, and shows a popup telling you which items are missing for each enchant when adding/loading and after **Buy All** finishes.
+- **First-Login UI Theme Popup:** Prompts new users to pick **Modern** or **Classic** UI on first login, and moved the **Theme: Modern / Classic** toggle button onto the main bar in both UIs.
+- **Automated GitHub Releases:** Added `.github/workflows/release.yml` to automatically build and publish a GitHub Release zip whenever a `v*` tag is pushed.
+
+### Improved
+- **Auctionator Import:** Dynamically detects the `"Name"` column in Auctionator CSV exports (handling any tab's column layout and headerless rows) and falls back to partial matching for shopping list terms exported without **Exact Search**.
+- **Classic UI Polish:** Switched quantity buttons to `<` and `>`, added fading `"Enter a name for your list"` placeholder to the Saved Lists box, clipped input placeholders so they never bleed past box edges, and updated the Classic import panel hint to reference the `^` button.
+- **Unified Add Button:** Enchant rows now always label their action button **Add**.
+
 ## 1.4.2
 
 ### New
