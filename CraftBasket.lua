@@ -31,6 +31,9 @@ local isClassic = (CraftBasketDB.uiTheme == "classic")
 if CraftBasketDB.profAhCut == nil then
     CraftBasketDB.profAhCut = true
 end
+if CraftBasketDB.profSkipOwned == nil then
+    CraftBasketDB.profSkipOwned = false
+end
 if not CraftBasketDB.lastProfession then
     CraftBasketDB.lastProfession = "Alchemy"
 end
@@ -1317,8 +1320,23 @@ local profQtyLabel = professionPanel:CreateFontString(nil, "OVERLAY", "GameFontD
 profQtyLabel:SetPoint("RIGHT", profQtyBox, "LEFT", -4, 0)
 profQtyLabel:SetText("Craft x:")
 
-local profProfitBtn = createFlatButton(professionPanel, 82, 20, "Profit Only")
-profProfitBtn:SetPoint("RIGHT", profQtyLabel, "LEFT", -8, 0)
+local profProfitBtn = createFlatButton(professionPanel, 76, 20, "Profit Only")
+profProfitBtn:SetPoint("RIGHT", profQtyLabel, "LEFT", -6, 0)
+
+local profSkipOwnedBtn = createFlatButton(professionPanel, 82, 20, CraftBasketDB.profSkipOwned and "Owned: Skip" or "Skip Owned")
+profSkipOwnedBtn:SetPoint("RIGHT", profProfitBtn, "LEFT", -4, 0)
+profSkipOwnedBtn:SetStyle(CraftBasketDB.profSkipOwned and "active" or "default")
+profSkipOwnedBtn:SetScript("OnClick", function ()
+    CraftBasketDB.profSkipOwned = not CraftBasketDB.profSkipOwned
+    profSkipOwnedBtn:SetText(CraftBasketDB.profSkipOwned and "Owned: Skip" or "Skip Owned")
+    profSkipOwnedBtn:SetStyle(CraftBasketDB.profSkipOwned and "active" or "default")
+    if refreshProfessions then
+        refreshProfessions(true)
+    end
+end)
+profStatusLabel:SetPoint("RIGHT", profSkipOwnedBtn, "LEFT", -6, 0)
+profStatusLabel:SetJustifyH("LEFT")
+profStatusLabel:SetWordWrap(false)
 
 -- Profession dropdown menu
 local profMenu = createBox(professionPanel, 0.07, 0.08, 0.11, 0.99, 0.28, 0.32, 0.42, 1)
@@ -1733,6 +1751,18 @@ local function lookupRecipeItemID (name, nameIndex)
     return nil
 end
 
+local function getOwnedItemCount (itemID)
+    if not itemID then
+        return 0
+    end
+    if C_Item and C_Item.GetItemCount then
+        return C_Item.GetItemCount(itemID, true) or 0
+    elseif GetItemCount then
+        return GetItemCount(itemID, true) or 0
+    end
+    return 0
+end
+
 local function evaluateRecipe (recipe, nameIndex, ahCut)
     local outputQty = recipe.outputQty or 1
     local outputID = recipe.outputID or lookupRecipeItemID(recipe.name, nameIndex)
@@ -1751,6 +1781,7 @@ local function evaluateRecipe (recipe, nameIndex, ahCut)
             local qty = mat.qty or 1
             local isBoP = ns.BoPReagents and ns.BoPReagents[mat.name]
             local mID = mat.itemID or lookupRecipeItemID(mat.name, nameIndex)
+            local owned = mID and getOwnedItemCount(mID) or 0
             local ahPrice = (not isBoP and mID) and getPrice(mID) or nil
             local vendorPrice = (not isBoP) and VENDOR_PRICES[mat.name] or nil
             local mPrice = nil
@@ -1774,6 +1805,7 @@ local function evaluateRecipe (recipe, nameIndex, ahCut)
                 name = mat.name,
                 qty = qty,
                 itemID = mID,
+                owned = owned,
                 unitPrice = mPrice,
                 lineTotal = mTotal,
                 isBoP = isBoP,
@@ -1824,7 +1856,14 @@ local function showRecipeTooltip (frame, data)
     GameTooltip:AddLine(" ")
     GameTooltip:AddLine(mult > 1 and ("Materials (x" .. mult .. " crafts):") or "Materials:", 0.90, 0.72, 0.29)
     for _, m in ipairs(data.matDetails) do
-        local left = "  " .. (m.qty * mult) .. "x " .. m.name
+        local need = m.qty * mult
+        local owned = m.itemID and getOwnedItemCount(m.itemID) or (m.owned or 0)
+        local ownTag = ""
+        if owned > 0 then
+            local color = (owned >= need) and "|cff4ade80" or "|cfff59e0b"
+            ownTag = " " .. color .. "(have " .. owned .. ")|r"
+        end
+        local left = "  " .. need .. "x " .. m.name .. ownTag
         local right
         if m.isBoP then
             right = "|cffff5555BoP|r"
@@ -1916,20 +1955,37 @@ local function createProfRow (index)
             return
         end
         local mult = math.max(1, profCraftQty or 1)
+        local skipOwned = CraftBasketDB.profSkipOwned
         local added = 0
+        local skippedOwned = 0
         local bopLines = {}
         for _, m in ipairs(d.matDetails) do
+            local need = m.qty * mult
+            local owned = m.itemID and getOwnedItemCount(m.itemID) or 0
+            local toBuy = skipOwned and math.max(0, need - owned) or need
             if m.isBoP then
-                table.insert(bopLines, (m.qty * mult) .. "x " .. m.name)
+                if toBuy > 0 then
+                    table.insert(bopLines, toBuy .. "x " .. m.name)
+                end
             elseif m.itemID then
-                addItem(m.itemID, m.qty * mult)
-                added = added + 1
+                if toBuy > 0 then
+                    addItem(m.itemID, toBuy)
+                    added = added + 1
+                else
+                    skippedOwned = skippedOwned + 1
+                end
             else
                 print("CraftBasket: Material not found yet:", m.name)
             end
         end
         if added > 0 then
-            print("CraftBasket: Added mats for " .. mult .. "x " .. d.recipe.name .. " to Shopping List.")
+            local msg = "CraftBasket: Added mats for " .. mult .. "x " .. d.recipe.name .. " to Shopping List."
+            if skippedOwned > 0 then
+                msg = msg .. " (Skipped " .. skippedOwned .. " already owned)"
+            end
+            print(msg)
+        elseif skippedOwned > 0 and #bopLines == 0 then
+            print("CraftBasket: You already have all materials in bags/bank for " .. mult .. "x " .. d.recipe.name .. "!")
         end
         if #bopLines > 0 then
             CraftBasketDB.pendingBoP[d.recipe.name] = bopLines
