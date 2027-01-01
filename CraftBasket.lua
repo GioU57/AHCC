@@ -37,6 +37,9 @@ end
 if not CraftBasketDB.knownRecipes then
     CraftBasketDB.knownRecipes = {}
 end
+if not CraftBasketDB.scannedRecipes then
+    CraftBasketDB.scannedRecipes = {}
+end
 local refreshProfessions
 local refreshList
 local refreshSavedLists
@@ -1270,7 +1273,7 @@ profStatusLabel:SetPoint("BOTTOMLEFT", professionPanel, "BOTTOMLEFT", isClassic 
 profStatusLabel:SetText("Select a profession")
 
 local profQtyBox = createFlatInput(professionPanel, 20)
-profQtyBox:SetSize(34, 20)
+profQtyBox:SetSize(42, 20)
 profQtyBox:SetPoint("BOTTOMRIGHT", professionPanel, "BOTTOMRIGHT", isClassic and -4 or 0, 2)
 profQtyBox:SetNumeric(true)
 profQtyBox:SetText("1")
@@ -1281,20 +1284,38 @@ end
 profQtyBox:SetScript("OnTextChanged", function (self, userInput)
     if userInput then
         local n = self:GetNumber()
-        profCraftQty = (n and n > 0) and n or 1
+        local newQty = (n and n > 0) and n or 1
+        if newQty ~= profCraftQty then
+            profCraftQty = newQty
+            if refreshProfessions then
+                refreshProfessions(true)
+            end
+        end
+    end
+end)
+profQtyBox:SetScript("OnEditFocusGained", function (self)
+    self:RegisterEvent("GLOBAL_MOUSE_DOWN")
+end)
+profQtyBox:SetScript("OnEvent", function (self)
+    if not self:IsMouseOver() then
+        self:ClearFocus()
     end
 end)
 profQtyBox:SetScript("OnEditFocusLost", function (self)
+    self:UnregisterEvent("GLOBAL_MOUSE_DOWN")
     local n = self:GetNumber()
     profCraftQty = (n and n > 0) and n or 1
     self:SetText(tostring(profCraftQty))
+    if refreshProfessions then
+        refreshProfessions(true)
+    end
 end)
 profQtyBox:SetScript("OnEscapePressed", function (self) self:ClearFocus() end)
 profQtyBox:SetScript("OnEnterPressed", function (self) self:ClearFocus() end)
 
 local profQtyLabel = professionPanel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 profQtyLabel:SetPoint("RIGHT", profQtyBox, "LEFT", -4, 0)
-profQtyLabel:SetText("Qty:")
+profQtyLabel:SetText("Craft x:")
 
 local profProfitBtn = createFlatButton(professionPanel, 82, 20, "Profit Only")
 profProfitBtn:SetPoint("RIGHT", profQtyLabel, "LEFT", -8, 0)
@@ -1393,6 +1414,57 @@ local function normalizeProfName (rawName)
     return nil
 end
 
+local VENDOR_PRICES = {
+    -- Vials (unit price in copper)
+    ["Empty Vial"] = 4,
+    ["Leaded Vial"] = 40,
+    ["Crystal Vial"] = 500,
+    ["Imbued Vial"] = 6000,
+    -- Threads & Bleach
+    ["Coarse Thread"] = 10,
+    ["Fine Thread"] = 100,
+    ["Silken Thread"] = 500,
+    ["Heavy Silken Thread"] = 2000,
+    ["Rune Thread"] = 5000,
+    ["Bleach"] = 25,
+    -- Dyes
+    ["Red Dye"] = 50,
+    ["Blue Dye"] = 50,
+    ["Green Dye"] = 100,
+    ["Yellow Dye"] = 500,
+    ["Black Dye"] = 1000,
+    ["Orange Dye"] = 1000,
+    ["Purple Dye"] = 2500,
+    ["Cerulean Dye"] = 300,
+    ["Magenta Dye"] = 1000,
+    ["Viridian Dye"] = 1500,
+    -- Blacksmithing / Enchanting / General Trade Vendors
+    ["Weak Flux"] = 100,
+    ["Strong Flux"] = 2000,
+    ["Coal"] = 500,
+    ["Elemental Flux"] = 150000,
+    ["Simple Wood"] = 38,
+    ["Star Wood"] = 4500,
+    ["Salt"] = 50,
+    ["Mote of Magic"] = 10,
+    -- Cooking Vendors (unit price in copper)
+    ["Mild Spices"] = 2,
+    ["Holiday Spices"] = 2,
+    ["Hot Spices"] = 40,
+    ["Soothing Spices"] = 160,
+    ["Simple Flour"] = 5,
+    ["Refreshing Spring Water"] = 5,
+    ["Ice Cold Milk"] = 25,
+    ["Shiny Red Apple"] = 5,
+}
+
+local function itemIDFromLink (link)
+    if type(link) == "string" then
+        return tonumber(link:match("item:(%d+)"))
+    end
+    return nil
+end
+
 local function scanCurrentProfession ()
     local charKey = getCharKey()
     if not charKey then
@@ -1401,8 +1473,12 @@ local function scanCurrentProfession ()
     if not CraftBasketDB.knownRecipes then
         CraftBasketDB.knownRecipes = {}
     end
+    if not CraftBasketDB.scannedRecipes then
+        CraftBasketDB.scannedRecipes = {}
+    end
     local profName = nil
     local found = {}
+    local scanned = {}
 
     if C_TradeSkillUI and C_TradeSkillUI.GetAllRecipeIDs and C_TradeSkillUI.GetRecipeInfo then
         if C_TradeSkillUI.GetBaseProfessionInfo then
@@ -1419,7 +1495,44 @@ local function scanCurrentProfession ()
                 for _, rid in ipairs(recipeIDs) do
                     local info = C_TradeSkillUI.GetRecipeInfo(rid)
                     if info and info.learned and info.name then
-                        found[info.name:lower()] = true
+                        local key = info.name:lower()
+                        found[key] = true
+                        if C_TradeSkillUI.GetRecipeSchematic then
+                            local sch = C_TradeSkillUI.GetRecipeSchematic(rid, false)
+                            if sch then
+                                local outID = sch.outputItemID
+                                local outQty = math.max(1, sch.quantityMin or 1)
+                                if outID then
+                                    CraftBasketDB.names[outID] = info.name
+                                end
+                                local mats = {}
+                                if sch.reagentSlotSchematics then
+                                    for _, slot in ipairs(sch.reagentSlotSchematics) do
+                                        local rInfo = slot.required and slot.reagents and slot.reagents[1]
+                                        if rInfo and rInfo.itemID then
+                                            local rID = rInfo.itemID
+                                            local rName = C_Item.GetItemNameByID(rID) or CraftBasketDB.names[rID]
+                                            if rName then
+                                                CraftBasketDB.names[rID] = rName
+                                                table.insert(mats, {
+                                                    name = rName,
+                                                    qty = math.max(1, slot.quantityRequired or 1),
+                                                    itemID = rID,
+                                                })
+                                            end
+                                        end
+                                    end
+                                end
+                                if #mats > 0 then
+                                    scanned[key] = {
+                                        name = info.name,
+                                        outputQty = outQty,
+                                        outputID = outID,
+                                        mats = mats,
+                                    }
+                                end
+                            end
+                        end
                     end
                 end
             end
@@ -1434,7 +1547,45 @@ local function scanCurrentProfession ()
             for i = 1, GetNumTradeSkills() do
                 local skillName, skillType = GetTradeSkillInfo(i)
                 if skillType ~= "header" and skillName then
-                    found[skillName:lower()] = true
+                    local key = skillName:lower()
+                    found[key] = true
+                    local outID = GetTradeSkillItemLink and itemIDFromLink(GetTradeSkillItemLink(i)) or nil
+                    if outID then
+                        CraftBasketDB.names[outID] = skillName
+                    end
+                    local outQty = 1
+                    if GetTradeSkillNumMade then
+                        local minMade = GetTradeSkillNumMade(i)
+                        if type(minMade) == "number" and minMade > 0 then
+                            outQty = minMade
+                        end
+                    end
+                    local mats = {}
+                    if GetTradeSkillNumReagents and GetTradeSkillReagentInfo then
+                        local numMats = GetTradeSkillNumReagents(i) or 0
+                        for r = 1, numMats do
+                            local rName, _, rCount = GetTradeSkillReagentInfo(i, r)
+                            local rID = GetTradeSkillReagentItemLink and itemIDFromLink(GetTradeSkillReagentItemLink(i, r)) or nil
+                            if rName and rName ~= "" then
+                                if rID then
+                                    CraftBasketDB.names[rID] = rName
+                                end
+                                table.insert(mats, {
+                                    name = rName,
+                                    qty = math.max(1, rCount or 1),
+                                    itemID = rID,
+                                })
+                            end
+                        end
+                    end
+                    if #mats > 0 then
+                        scanned[key] = {
+                            name = skillName,
+                            outputQty = outQty,
+                            outputID = outID,
+                            mats = mats,
+                        }
+                    end
                 end
             end
         end
@@ -1448,7 +1599,38 @@ local function scanCurrentProfession ()
             for i = 1, GetNumCrafts() do
                 local craftName, _, craftType = GetCraftInfo(i)
                 if craftType ~= "header" and craftName then
-                    found[craftName:lower()] = true
+                    local key = craftName:lower()
+                    found[key] = true
+                    local outID = GetCraftItemLink and itemIDFromLink(GetCraftItemLink(i)) or nil
+                    if outID then
+                        CraftBasketDB.names[outID] = craftName
+                    end
+                    local mats = {}
+                    if GetCraftNumReagents and GetCraftReagentInfo then
+                        local numMats = GetCraftNumReagents(i) or 0
+                        for r = 1, numMats do
+                            local rName, _, rCount = GetCraftReagentInfo(i, r)
+                            local rID = GetCraftReagentItemLink and itemIDFromLink(GetCraftReagentItemLink(i, r)) or nil
+                            if rName and rName ~= "" then
+                                if rID then
+                                    CraftBasketDB.names[rID] = rName
+                                end
+                                table.insert(mats, {
+                                    name = rName,
+                                    qty = math.max(1, rCount or 1),
+                                    itemID = rID,
+                                })
+                            end
+                        end
+                    end
+                    if #mats > 0 then
+                        scanned[key] = {
+                            name = craftName,
+                            outputQty = 1,
+                            outputID = outID,
+                            mats = mats,
+                        }
+                    end
                 end
             end
         end
@@ -1457,10 +1639,37 @@ local function scanCurrentProfession ()
     if profName and next(found) then
         CraftBasketDB.knownRecipes[charKey] = CraftBasketDB.knownRecipes[charKey] or {}
         CraftBasketDB.knownRecipes[charKey][profName] = found
+        if next(scanned) then
+            CraftBasketDB.scannedRecipes[charKey] = CraftBasketDB.scannedRecipes[charKey] or {}
+            CraftBasketDB.scannedRecipes[charKey][profName] = scanned
+        end
         if refreshProfessions then
             refreshProfessions(true)
         end
     end
+end
+
+local function getMergedRecipesForProf (profName)
+    local charKey = getCharKey()
+    local scanned = charKey and CraftBasketDB.scannedRecipes and CraftBasketDB.scannedRecipes[charKey] and CraftBasketDB.scannedRecipes[charKey][profName]
+    local base = ns.recipesByProfession and ns.recipesByProfession[profName] or {}
+    local merged = {}
+    local seen = {}
+
+    if scanned then
+        for key, recipe in pairs(scanned) do
+            table.insert(merged, recipe)
+            seen[key] = true
+        end
+    end
+    for _, recipe in ipairs(base) do
+        local key = recipe.name:lower()
+        if not seen[key] then
+            table.insert(merged, recipe)
+            seen[key] = true
+        end
+    end
+    return merged
 end
 
 local profWatcher = CreateFrame("Frame")
@@ -1479,8 +1688,8 @@ profDropBtn:SetScript("OnClick", function ()
     end
     local learned = getLearnedProfessions()
     for idx, pName in ipairs(PROFESSION_ORDER) do
-        local list = ns.recipesByProfession and ns.recipesByProfession[pName]
-        local cnt = list and #list or 0
+        local list = getMergedRecipesForProf(pName)
+        local cnt = #list
         local isLearned = learned[pName]
         local suffix = isLearned and (" (" .. cnt .. ")") or (" (" .. cnt .. " - unlearned)")
         profMenuRows[idx].text:SetText(pName .. suffix)
@@ -1526,7 +1735,7 @@ end
 
 local function evaluateRecipe (recipe, nameIndex, ahCut)
     local outputQty = recipe.outputQty or 1
-    local outputID = lookupRecipeItemID(recipe.name, nameIndex)
+    local outputID = recipe.outputID or lookupRecipeItemID(recipe.name, nameIndex)
     local outputPrice = outputID and getPrice(outputID) or nil
     local grossSell = outputPrice and (outputPrice * outputQty) or nil
     local netSell = grossSell and math.floor(grossSell * (ahCut and 0.95 or 1.0) + 0.5) or nil
@@ -1541,8 +1750,17 @@ local function evaluateRecipe (recipe, nameIndex, ahCut)
         for _, mat in ipairs(recipe.mats) do
             local qty = mat.qty or 1
             local isBoP = ns.BoPReagents and ns.BoPReagents[mat.name]
-            local mID = lookupRecipeItemID(mat.name, nameIndex)
-            local mPrice = (not isBoP and mID) and getPrice(mID) or nil
+            local mID = mat.itemID or lookupRecipeItemID(mat.name, nameIndex)
+            local ahPrice = (not isBoP and mID) and getPrice(mID) or nil
+            local vendorPrice = (not isBoP) and VENDOR_PRICES[mat.name] or nil
+            local mPrice = nil
+            local isVendor = false
+            if vendorPrice and (not ahPrice or vendorPrice <= ahPrice) then
+                mPrice = vendorPrice
+                isVendor = true
+            elseif ahPrice then
+                mPrice = ahPrice
+            end
             local mTotal = mPrice and (mPrice * qty) or nil
             if isBoP then
                 table.insert(bopMissing, qty .. "x " .. mat.name)
@@ -1559,6 +1777,7 @@ local function evaluateRecipe (recipe, nameIndex, ahCut)
                 unitPrice = mPrice,
                 lineTotal = mTotal,
                 isBoP = isBoP,
+                isVendor = isVendor,
             })
         end
     end
@@ -1586,13 +1805,16 @@ local profRowHeight = isClassic and 26 or 30
 
 local function showRecipeTooltip (frame, data)
     GameTooltip:SetOwner(frame, "ANCHOR_RIGHT")
+    local mult = math.max(1, profCraftQty or 1)
     if data.outputID then
         GameTooltip:SetItemByID(data.outputID)
-        if data.outputQty > 1 then
-            GameTooltip:AddLine("Yields: x" .. data.outputQty, 0.85, 0.85, 0.85)
+        local totalYield = data.outputQty * mult
+        if totalYield > 1 then
+            GameTooltip:AddLine("Yields: x" .. totalYield .. (mult > 1 and (" (" .. mult .. " crafts)") or ""), 0.85, 0.85, 0.85)
         end
     else
-        GameTooltip:SetText(data.recipe.name .. (data.outputQty > 1 and (" x" .. data.outputQty) or ""), 1, 0.82, 0)
+        local totalYield = data.outputQty * mult
+        GameTooltip:SetText(data.recipe.name .. (totalYield > 1 and (" x" .. totalYield) or ""), 1, 0.82, 0)
     end
     if data.learnedState == "no_prof" then
         GameTooltip:AddLine("Profession not learned on this character", 1, 0.45, 0.45)
@@ -1600,35 +1822,35 @@ local function showRecipeTooltip (frame, data)
         GameTooltip:AddLine("Recipe not learned yet", 1, 0.45, 0.45)
     end
     GameTooltip:AddLine(" ")
-    GameTooltip:AddLine("Materials:", 0.90, 0.72, 0.29)
+    GameTooltip:AddLine(mult > 1 and ("Materials (x" .. mult .. " crafts):") or "Materials:", 0.90, 0.72, 0.29)
     for _, m in ipairs(data.matDetails) do
-        local left = "  " .. m.qty .. "x " .. m.name
+        local left = "  " .. (m.qty * mult) .. "x " .. m.name
         local right
         if m.isBoP then
             right = "|cffff5555BoP|r"
         elseif m.lineTotal then
-            right = formatCompactCopper(m.lineTotal, false)
+            right = formatCompactCopper(m.lineTotal * mult, false) .. (m.isVendor and " |cff60a5fa[V]|r" or "")
         else
             right = "|cffeda55fno price|r"
         end
         GameTooltip:AddDoubleLine(left, right, 0.9, 0.9, 0.9, 1, 1, 1)
     end
     GameTooltip:AddLine(" ")
-    local costText = data.matCost and formatCompactCopper(data.matCost, false) or (data.partialCost > 0 and ("~" .. formatCompactCopper(data.partialCost, false) .. " (+" .. data.missingMats .. " missing)") or "|cff7c8294no price|r")
+    local costText = data.matCost and formatCompactCopper(data.matCost * mult, false) or (data.partialCost > 0 and ("~" .. formatCompactCopper(data.partialCost * mult, false) .. " (+" .. data.missingMats .. " missing)") or "|cff7c8294no price|r")
     GameTooltip:AddDoubleLine("Craft Cost:", costText, 0.75, 0.78, 0.85, 1, 1, 1)
     if data.grossSell then
-        GameTooltip:AddDoubleLine("AH Value:", formatCompactCopper(data.grossSell, false), 0.75, 0.78, 0.85, 1, 1, 1)
+        GameTooltip:AddDoubleLine("AH Value:", formatCompactCopper(data.grossSell * mult, false), 0.75, 0.78, 0.85, 1, 1, 1)
         if CraftBasketDB.profAhCut then
-            GameTooltip:AddDoubleLine("AH Cut (5%):", "-" .. formatCompactCopper(data.grossSell - data.netSell, false), 0.75, 0.78, 0.85, 1, 0.55, 0.45)
+            GameTooltip:AddDoubleLine("AH Cut (5%):", "-" .. formatCompactCopper((data.grossSell - data.netSell) * mult, false), 0.75, 0.78, 0.85, 1, 0.55, 0.45)
         end
     else
         GameTooltip:AddDoubleLine("AH Value:", "|cff7c8294no price|r", 0.75, 0.78, 0.85, 1, 1, 1)
     end
     if data.profit ~= nil then
-        GameTooltip:AddDoubleLine("Net Profit:", formatCompactCopper(data.profit, true), 0.9, 0.9, 0.9, 1, 1, 1)
+        GameTooltip:AddDoubleLine("Net Profit:", formatCompactCopper(data.profit * mult, true), 0.9, 0.9, 0.9, 1, 1, 1)
     end
     GameTooltip:AddLine(" ")
-    GameTooltip:AddLine("Click Add to put AH materials on your Shopping List.", 0.6, 0.65, 0.75)
+    GameTooltip:AddLine(mult > 1 and ("Click Add to put mats for " .. mult .. " crafts on your Shopping List.") or "Click Add to put AH materials on your Shopping List.", 0.6, 0.65, 0.75)
     GameTooltip:Show()
 end
 
@@ -1725,7 +1947,7 @@ function refreshProfessions (onlyIfShown)
     end
     local profName = CraftBasketDB.lastProfession or "Alchemy"
     profDropBtn:SetText(profName)
-    local raw = ns.recipesByProfession and ns.recipesByProfession[profName] or {}
+    local raw = getMergedRecipesForProf(profName)
     local nameIndex = buildNameIndex()
     local filter = strtrim(profSearchBox:GetText() or ""):lower()
     local ahCut = CraftBasketDB.profAhCut
@@ -1776,6 +1998,7 @@ function refreshProfessions (onlyIfShown)
         return a.recipe.name < b.recipe.name
     end)
 
+    local mult = math.max(1, profCraftQty or 1)
     for idx, data in ipairs(list) do
         local row = profRows[idx] or createProfRow(idx)
         local isDimmed = (data.learnedState == "no_prof" or data.learnedState == "unknown")
@@ -1783,7 +2006,8 @@ function refreshProfessions (onlyIfShown)
         row.icon:SetTexture(data.outputID and C_Item.GetItemIconByID(data.outputID) or "Interface\\Icons\\INV_Misc_QuestionMark")
         row.icon:SetDesaturated(isDimmed)
         row.icon:SetAlpha(isDimmed and 0.45 or 1)
-        row.name:SetText(data.recipe.name .. (data.outputQty > 1 and (" x" .. data.outputQty) or ""))
+        local totalYield = data.outputQty * mult
+        row.name:SetText(data.recipe.name .. (totalYield > 1 and (" x" .. totalYield) or ""))
         if isDimmed then
             row.name:SetTextColor(0.45, 0.48, 0.54)
         elseif not isClassic then
@@ -1797,14 +2021,14 @@ function refreshProfessions (onlyIfShown)
             row.name:SetTextColor(1, 0.82, 0)
         end
         if data.matCost then
-            row.cost:SetText(formatCompactCopper(data.matCost, false))
+            row.cost:SetText(formatCompactCopper(data.matCost * mult, false))
         elseif data.partialCost > 0 then
-            row.cost:SetText("|cff7c8294~|r" .. formatCompactCopper(data.partialCost, false))
+            row.cost:SetText("|cff7c8294~|r" .. formatCompactCopper(data.partialCost * mult, false))
         else
             row.cost:SetText("|cff7c8294?|r")
         end
-        row.sell:SetText(data.netSell and formatCompactCopper(data.netSell, false) or "|cff7c8294?|r")
-        row.profit:SetText(formatCompactCopper(data.profit, true))
+        row.sell:SetText(data.netSell and formatCompactCopper(data.netSell * mult, false) or "|cff7c8294?|r")
+        row.profit:SetText(formatCompactCopper(data.profit and (data.profit * mult) or nil, true))
         row.cost:SetAlpha(isDimmed and 0.55 or 1)
         row.sell:SetAlpha(isDimmed and 0.55 or 1)
         row.profit:SetAlpha(isDimmed and 0.55 or 1)
