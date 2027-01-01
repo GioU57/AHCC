@@ -21,7 +21,7 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           ZIP_NAME="CraftBasket-${VERSION}.zip"
           rm -rf build && mkdir -p build/CraftBasket
-          cp CraftBasket.toc CraftBasket.lua ConsumablePresets.lua EnchantPresets.lua build/CraftBasket/
+          cp CraftBasket.toc CraftBasket.lua ConsumablePresets.lua EnchantPresets.lua RecipesByProfession.lua build/CraftBasket/
           (cd build && zip -r "../${ZIP_NAME}" CraftBasket)
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "zip_name=${ZIP_NAME}" >> "$GITHUB_OUTPUT"

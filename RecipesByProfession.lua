@@ -2,7 +2,9 @@
 -- Generated from WoW Recipes and Patterns List (Columns A-I)
 -- Skill-cap books removed; all 9 professions contain craftable recipes only.
 
+local _, ns = ...
 local recipesByProfession = {}
+ns.recipesByProfession = recipesByProfession
 
 -- ============================================================================
 -- Column A: Alchemy Recipes

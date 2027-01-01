@@ -9,4 +9,5 @@
 
 ConsumablePresets.lua
 EnchantPresets.lua
+RecipesByProfession.lua
 CraftBasket.lua
