@@ -646,7 +646,7 @@ local function showMatches ()
         matchRows[index]:Hide()
     end
 end
-textEntryBox:SetScript("OnTextChanged", function (self)
+textEntryBox:HookScript("OnTextChanged", function (self)
     showMatches()
 end)
 -- Adds the item in the search box. Gives back its ID, or nil if the game doesn't know it
@@ -833,8 +833,28 @@ local function createRow (index)
         end
     end
 
-    row:SetScript("OnEnter", updateRemove)
-    row:SetScript("OnLeave", updateRemove)
+    local function showRowTooltip (self)
+        if self.itemID then
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetItemByID(self.itemID)
+            GameTooltip:Show()
+        end
+    end
+    local function hideRowTooltip (self)
+        if GameTooltip:IsOwned(self) then
+            GameTooltip:Hide()
+        end
+    end
+
+    row:SetScript("OnEnter", function (self)
+        updateRemove()
+        showRowTooltip(self)
+    end)
+    row:SetScript("OnLeave", function (self)
+        updateRemove()
+        hideRowTooltip(self)
+    end)
+    row:SetScript("OnHide", hideRowTooltip)
     updateRemove()
     row.qty:HookScript("OnLeave", updateRemove)
     row.down:HookScript("OnLeave", updateRemove)
@@ -904,8 +924,8 @@ function refreshList ()
         row.name:SetText(C_Item.GetItemNameByID(item.itemID) or CraftBasketDB.names[item.itemID] or item.itemID)
         if not isClassic then
             local quality = C_Item.GetItemQualityByID and C_Item.GetItemQualityByID(item.itemID)
-            if quality and GetItemQualityColor then
-                local r, g, b = GetItemQualityColor(quality)
+            if quality and C_Item.GetItemQualityColor then
+                local r, g, b = C_Item.GetItemQualityColor(quality)
                 row.name:SetTextColor(r, g, b)
                 row.iconFrame:SetBackdropBorderColor(r, g, b, 0.85)
             else
@@ -918,6 +938,9 @@ function refreshList ()
             row.qty:SetText(item.qty)
         end
         row.itemID = item.itemID
+        if GameTooltip:IsOwned(row) then
+            GameTooltip:SetItemByID(row.itemID)
+        end
         local cost = itemCost(item)
         if cost then
             row.cost:SetText(C_CurrencyInfo.GetCoinTextureString(cost))
@@ -1390,6 +1413,15 @@ profMenu:SetFrameStrata("DIALOG")
 profMenu:SetFixedFrameStrata(true)
 profMenu:Hide()
 
+local function getCharKey ()
+    local name = UnitName("player")
+    local realm = GetRealmName()
+    if name and realm then
+        return name .. "-" .. realm
+    end
+    return nil
+end
+
 local profMenuRows = {}
 for idx, pName in ipairs(PROFESSION_ORDER) do
     local mRow = CreateFrame("Button", nil, profMenu)
@@ -1411,15 +1443,6 @@ for idx, pName in ipairs(PROFESSION_ORDER) do
         refreshProfessions()
     end)
     profMenuRows[idx] = mRow
-end
-
-local function getCharKey ()
-    local name = UnitName("player")
-    local realm = GetRealmName()
-    if name and realm then
-        return name .. "-" .. realm
-    end
-    return nil
 end
 
 local function getLearnedProfessions ()
@@ -1739,10 +1762,14 @@ local function getMergedRecipesForProf (profName)
 end
 
 local profWatcher = CreateFrame("Frame")
-profWatcher:RegisterEvent("TRADE_SKILL_SHOW")
-profWatcher:RegisterEvent("TRADE_SKILL_UPDATE")
-profWatcher:RegisterEvent("CRAFT_SHOW")
-profWatcher:RegisterEvent("CRAFT_UPDATE")
+for _, ev in ipairs({
+    "TRADE_SKILL_SHOW",
+    "TRADE_SKILL_LIST_UPDATE",
+    "TRADE_SKILL_DATA_SOURCE_CHANGED",
+    "NEW_RECIPE_LEARNED",
+}) do
+    pcall(profWatcher.RegisterEvent, profWatcher, ev)
+end
 profWatcher:SetScript("OnEvent", function ()
     C_Timer.After(0.1, scanCurrentProfession)
 end)
@@ -1782,6 +1809,7 @@ profDropBtn:SetScript("OnClick", function ()
     end
     local learned = getLearnedProfessions()
     local activeProf = getActiveProfession(learned)
+    local widest = 0
     for idx, pName in ipairs(PROFESSION_ORDER) do
         local list = getMergedRecipesForProf(pName)
         local cnt = #list
@@ -1795,6 +1823,12 @@ profDropBtn:SetScript("OnClick", function ()
         else
             profMenuRows[idx].text:SetTextColor(0.88, 0.90, 0.95)
         end
+        widest = math.max(widest, profMenuRows[idx].text:GetStringWidth())
+    end
+    local menuW = math.max(160, math.ceil(widest) + 24)
+    profMenu:SetWidth(menuW)
+    for idx = 1, #profMenuRows do
+        profMenuRows[idx]:SetWidth(menuW - 8)
     end
     profMenu:Show()
 end)
@@ -1834,8 +1868,6 @@ local function getOwnedItemCount (itemID)
     end
     if C_Item and C_Item.GetItemCount then
         return C_Item.GetItemCount(itemID, true) or 0
-    elseif GetItemCount then
-        return GetItemCount(itemID, true) or 0
     end
     return 0
 end
@@ -2040,6 +2072,15 @@ local function showRecipeTooltip (frame, data)
     GameTooltip:AddLine(" ")
     GameTooltip:AddLine("Add: append • Load: replace list • Right-click: check prices", 0.6, 0.65, 0.75)
     GameTooltip:Show()
+end
+
+local function formatBoPLines (bopMap)
+    local lines = {}
+    for enchantName, bopList in pairs(bopMap) do
+        table.insert(lines, enchantName .. ":\n  - " .. table.concat(bopList, "\n  - "))
+    end
+    table.sort(lines)
+    return table.concat(lines, "\n\n")
 end
 
 StaticPopupDialogs["CRAFTBASKET_LOAD_RECIPE"] = {
@@ -2314,8 +2355,8 @@ function refreshProfessions (onlyIfShown)
             row.name:SetTextColor(0.45, 0.48, 0.54)
         elseif not isClassic then
             local q = data.outputID and C_Item.GetItemQualityByID and C_Item.GetItemQualityByID(data.outputID)
-            if q and GetItemQualityColor then
-                row.name:SetTextColor(GetItemQualityColor(q))
+            if q and C_Item.GetItemQualityColor then
+                row.name:SetTextColor(C_Item.GetItemQualityColor(q))
             else
                 row.name:SetTextColor(0.90, 0.92, 0.96)
             end
@@ -2350,7 +2391,7 @@ function refreshProfessions (onlyIfShown)
     profStatusLabel:SetText(statusText)
 end
 
-profSearchBox:SetScript("OnTextChanged", function ()
+profSearchBox:HookScript("OnTextChanged", function ()
     refreshProfessions()
 end)
 profSearchBox:SetScript("OnEscapePressed", function (self) self:ClearFocus() end)
@@ -2448,9 +2489,9 @@ saveButton:SetScript("OnClick", function (self)
 end)
 
 if isClassic then
-    mainFrame.title = mainFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    mainFrame.title:SetPoint("TOPLEFT", mainFrame.TitleBg, "TOPLEFT", 5, -3)
-    mainFrame.title:SetText("CraftBasket")
+    local title = mainFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    title:SetPoint("TOPLEFT", mainFrame.TitleBg, "TOPLEFT", 5, -3)
+    title:SetText("CraftBasket")
 
     local tabButton = CreateFrame("Button", nil, mainFrame, "UIPanelButtonTemplate")
     tabButton:SetPoint("TOP", mainFrame, "TOP", 30, -2)
@@ -2505,14 +2546,14 @@ if isClassic then
         switchTheme()
     end)
 else
-    mainFrame.title = headerBar:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    mainFrame.title:SetPoint("LEFT", headerBar, "LEFT", 10, 0)
-    mainFrame.title:SetTextColor(0.898, 0.722, 0.294)
-    mainFrame.title:SetText("CraftBasket")
+    local title = headerBar:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    title:SetPoint("LEFT", headerBar, "LEFT", 10, 0)
+    title:SetTextColor(0.898, 0.722, 0.294)
+    title:SetText("CraftBasket")
 
-    mainFrame.version = headerBar:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    mainFrame.version:SetPoint("LEFT", mainFrame.title, "RIGHT", 6, 0)
-    mainFrame.version:SetText("v1.5")
+    local version = headerBar:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    version:SetPoint("LEFT", title, "RIGHT", 6, 0)
+    version:SetText("v1.5")
 
     local function createTabButton (parent, text, width)
         local tab = CreateFrame("Button", nil, parent)
@@ -3484,6 +3525,7 @@ local function updateSlotRowDisplay (slotRow)
         end
     else
         slotRow.dropText:SetText("None")
+        slotRow.dropText:SetTextColor(0.62, 0.65, 0.72)
         slotRow.addBtn:SetText("Add")
         slotRow.addBtn:SetEnabled(false)
     end
@@ -3493,18 +3535,23 @@ local function openEnchantMenu (slotRow, sortedList)
     if enchantMenu:IsShown() and activeMenuSlot == slotRow.slot then
         enchantMenu:Hide()
         activeMenuSlot = nil
+        enchantMenu.slotRow = nil
         return
     end
     activeMenuSlot = slotRow.slot
+    enchantMenu.slotRow = slotRow
     enchantMenu:ClearAllPoints()
     enchantMenu:SetPoint("TOPLEFT", slotRow.dropdown, "BOTTOMLEFT", 0, -2)
-    enchantMenu:SetWidth(math.max(360, slotRow.dropdown:GetWidth()))
+    local menuW = math.max(360, slotRow.dropdown:GetWidth())
+    enchantMenu:SetWidth(menuW)
+    enchantMenuContent:SetWidth(menuW - 14)
 
-    for idx, item in ipairs(sortedList) do
+    local totalRows = #sortedList + 1
+    for idx = 1, totalRows do
         local mRow = enchantMenuRows[idx]
         if not mRow then
             mRow = CreateFrame("Button", nil, enchantMenuContent)
-            mRow:SetSize(346, 22)
+            mRow:SetSize(menuW - 14, 22)
             mRow:SetPoint("TOPLEFT", enchantMenuContent, "TOPLEFT", 0, -(idx - 1) * 22)
             mRow:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
             mRow.text = mRow:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -3513,7 +3560,12 @@ local function openEnchantMenu (slotRow, sortedList)
             mRow.text:SetJustifyH("LEFT")
             mRow.text:SetWordWrap(false)
             mRow:SetScript("OnEnter", function (self)
-                if self.enchantData then
+                if self.isNone then
+                    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                    GameTooltip:SetText("None", 1, 1, 1)
+                    GameTooltip:AddLine("Skip this slot when clicking Load Enchant List.", 0.7, 0.7, 0.7)
+                    GameTooltip:Show()
+                elseif self.enchantData then
                     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
                     if self.enchantData.enchant.itemID then
                         GameTooltip:SetItemByID(self.enchantData.enchant.itemID)
@@ -3529,26 +3581,44 @@ local function openEnchantMenu (slotRow, sortedList)
             end)
             mRow:SetScript("OnLeave", function () GameTooltip:Hide() end)
             mRow:SetScript("OnClick", function (self)
-                selectedEnchants[slotRow.slot] = self.enchantData
-                updateSlotRowDisplay(slotRow)
+                local targetRow = enchantMenu.slotRow
+                if targetRow then
+                    if self.isNone then
+                        selectedEnchants[targetRow.slot] = false
+                    else
+                        selectedEnchants[targetRow.slot] = self.enchantData
+                    end
+                    updateSlotRowDisplay(targetRow)
+                end
                 enchantMenu:Hide()
                 activeMenuSlot = nil
+                enchantMenu.slotRow = nil
             end)
             enchantMenuRows[idx] = mRow
         end
-        mRow.enchantData = item
-        mRow.text:SetText(formatEnchantLabel(item.enchant, item.score > 0))
-        if item.score > 0 then
-            mRow.text:SetTextColor(0.898, 0.722, 0.294)
-        else
+        mRow:SetWidth(menuW - 14)
+        if idx == 1 then
+            mRow.isNone = true
+            mRow.enchantData = nil
+            mRow.text:SetText("None")
             mRow.text:SetTextColor(0.62, 0.65, 0.72)
+        else
+            local item = sortedList[idx - 1]
+            mRow.isNone = false
+            mRow.enchantData = item
+            mRow.text:SetText(formatEnchantLabel(item.enchant, item.score > 0))
+            if item.score > 0 then
+                mRow.text:SetTextColor(0.898, 0.722, 0.294)
+            else
+                mRow.text:SetTextColor(0.62, 0.65, 0.72)
+            end
         end
         mRow:Show()
     end
-    for idx = #sortedList + 1, #enchantMenuRows do
+    for idx = totalRows + 1, #enchantMenuRows do
         enchantMenuRows[idx]:Hide()
     end
-    enchantMenuContent:SetHeight(math.max(1, #sortedList * 22))
+    enchantMenuContent:SetHeight(math.max(1, totalRows * 22))
     enchantMenuScroll:SetVerticalScroll(0)
     enchantMenu:Show()
 end
@@ -3560,15 +3630,6 @@ StaticPopupDialogs["CRAFTBASKET_MISSING_BOP"] = {
     whileDead = true,
     hideOnEscape = true,
 }
-
-local function formatBoPLines (bopMap)
-    local lines = {}
-    for enchantName, bopList in pairs(bopMap) do
-        table.insert(lines, enchantName .. ":\n  - " .. table.concat(bopList, "\n  - "))
-    end
-    table.sort(lines)
-    return table.concat(lines, "\n\n")
-end
 
 local function addEnchantEntry (sRow)
     local sel = selectedEnchants[sRow.slot]
@@ -3621,11 +3682,17 @@ local function refreshEnchantsWindow ()
     enchantMenu:Hide()
     activeMenuSlot = nil
 
+    local contentW = math.floor(enchantsScroll:GetWidth() or 0)
+    if contentW < 200 then
+        contentW = rowWidth
+    end
+    enchantsContent:SetWidth(contentW)
+
     for idx, slot in ipairs(ns.EnchantSlots) do
         local sRow = slotRows[idx]
         if not sRow then
             sRow = CreateFrame("Frame", nil, enchantsContent, isClassic and nil or "BackdropTemplate")
-            sRow:SetSize(rowWidth, 30)
+            sRow:SetSize(contentW, 30)
             sRow:SetPoint("TOPLEFT", enchantsContent, "TOPLEFT", 0, -(idx - 1) * 30)
             if not isClassic then
                 local bg = (idx % 2 == 0) and {0.095, 0.110, 0.150, 0.9} or {0.078, 0.090, 0.125, 0.9}
@@ -3637,7 +3704,7 @@ local function refreshEnchantsWindow ()
             sRow.slotLabel:SetJustifyH("LEFT")
 
             sRow.addBtn = createFlatButton(sRow, 52, 22, "Add", "primary")
-            sRow.addBtn:SetPoint("RIGHT", sRow, "RIGHT", -4, 0)
+            sRow.addBtn:SetPoint("RIGHT", sRow, "RIGHT", -8, 0)
 
             sRow.dropdown = createFlatButton(sRow, 280, 22, "")
             sRow.dropdown:SetPoint("LEFT", sRow.slotLabel, "RIGHT", 4, 0)
@@ -3657,14 +3724,47 @@ local function refreshEnchantsWindow ()
             sRow.dropdown:SetScript("OnClick", function ()
                 openEnchantMenu(sRow, sRow.sortedList or {})
             end)
+            sRow.dropdown:HookScript("OnEnter", function (self)
+                local sel = selectedEnchants[sRow.slot]
+                if not sel or not sel.enchant then
+                    return
+                end
+                local enchant = sel.enchant
+                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                if enchant.itemID then
+                    GameTooltip:SetItemByID(enchant.itemID)
+                else
+                    GameTooltip:SetText(enchant.name, 1, 0.82, 0)
+                    if enchant.statsText and enchant.statsText ~= "" then
+                        GameTooltip:AddLine(enchant.statsText, 1, 1, 1)
+                    end
+                    local mats = ns.EnchantMats and ns.EnchantMats[enchant.name]
+                    if mats and #mats > 0 then
+                        GameTooltip:AddLine(" ")
+                        GameTooltip:AddLine("Materials:", 0.898, 0.722, 0.294)
+                        for _, mat in ipairs(mats) do
+                            GameTooltip:AddLine(mat.qty .. "x " .. mat.name, 0.9, 0.9, 0.9)
+                        end
+                    end
+                end
+                GameTooltip:Show()
+            end)
+            local function hideEnchantTip (self)
+                if GameTooltip:IsOwned(self) then
+                    GameTooltip:Hide()
+                end
+            end
+            sRow.dropdown:HookScript("OnLeave", hideEnchantTip)
+            sRow.dropdown:HookScript("OnHide", hideEnchantTip)
 
             slotRows[idx] = sRow
         end
+        sRow:SetWidth(contentW)
         sRow.slot = slot
         sRow.slotLabel:SetText(slot)
         local sorted = getSortedEnchantsForSlot(slot, weights)
         sRow.sortedList = sorted
-        if not selectedEnchants[slot] and sorted[1] then
+        if selectedEnchants[slot] == nil and sorted[1] then
             selectedEnchants[slot] = sorted[1]
         end
         updateSlotRowDisplay(sRow)
@@ -3677,6 +3777,7 @@ enchantsPanel:SetScript("OnShow", refreshEnchantsWindow)
 enchantsPanel:SetScript("OnHide", function ()
     enchantMenu:Hide()
     activeMenuSlot = nil
+    enchantMenu.slotRow = nil
 end)
 
 local function buildSelectedEnchantList ()
